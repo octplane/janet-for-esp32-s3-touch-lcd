@@ -25,7 +25,7 @@ static void imu_init(void)
     /* Driver defaults: accel ±8 g, gyro ±512 °/s, both at 1 kHz; accel in mg, gyro in °/s */
     esp_err_t err = qmi8658_init(&imu, bus, addr);
     if (err != ESP_OK) {
-        janet_panicf("IMU (QMI8658) init failed at 0x%x: %s", addr, esp_err_to_name(err));
+        janet_panicf("IMU (QMI8658) init failed at 0x%x: %s", (uint64_t)addr, esp_err_to_name(err));
     }
     /* The first sample takes a few ms after enabling: without this, the first read is all zeros */
     bool ready = false;

@@ -16,6 +16,12 @@ static volatile uint32_t ip_addr; /* network byte order, 0 without an address */
 static volatile uint8_t last_reason; /* wifi_err_reason_t of the last disconnection */
 static bool started;
 
+/* For other bindings, e.g. http/ */
+bool wifi_janet_connected(void)
+{
+    return connected;
+}
+
 static void on_event(void *arg, esp_event_base_t base, int32_t id, void *data)
 {
     (void)arg;

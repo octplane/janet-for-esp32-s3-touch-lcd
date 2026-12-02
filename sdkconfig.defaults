@@ -36,3 +36,5 @@ CONFIG_LV_IMAGE_HEADER_CACHE_DEF_CNT=16
 
 # Wi-Fi and lwIP buffers in PSRAM where possible, to keep internal RAM for DMA and the drivers
 CONFIG_SPIRAM_TRY_ALLOCATE_WIFI_LWIP=y
+# TLS buffers for https:// in PSRAM too (about 40 KB per connection)
+CONFIG_MBEDTLS_EXTERNAL_MEM_ALLOC=y

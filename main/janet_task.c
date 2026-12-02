@@ -13,6 +13,7 @@ void lv_janet_register(JanetTable *env);
 void imu_janet_register(JanetTable *env);
 void buzzer_janet_register(JanetTable *env);
 void wifi_janet_register(JanetTable *env);
+void http_janet_register(JanetTable *env);
 
 static const char *TAG = "janet";
 #define STARTUP_FILE BSP_SPIFFS_MOUNT_POINT "/main.janet"
@@ -70,6 +71,7 @@ static void janet_task(void *arg)
     imu_janet_register(env);
     buzzer_janet_register(env);
     wifi_janet_register(env);
+    http_janet_register(env);
 
     if (bsp_spiffs_mount() == ESP_OK) {
         run_startup_file(env);
