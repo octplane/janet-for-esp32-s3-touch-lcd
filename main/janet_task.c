@@ -1,52 +1,91 @@
 #include <stdio.h>
-#include "esp_heap_caps.h"
+#include "bsp/esp-bsp.h"
+#include "driver/usb_serial_jtag.h"
+#include "driver/usb_serial_jtag_vfs.h"
 #include "esp_log.h"
 #include "esp_timer.h"
 #include "freertos/FreeRTOS.h"
 #include "freertos/task.h"
 #include "janet.h"
+#include "lvgl.h"
+
+void lv_janet_register(JanetTable *env);
 
 static const char *TAG = "janet";
+#define STARTUP_FILE BSP_SPIFFS_MOUNT_POINT "/main.janet"
 
-static void log_mem(const char *when)
+/* Janet's own repl, reading lines from USB serial instead of stdin */
+static const char *REPL_SRC =
+    "(repl (fn [buf p] (esp/readline (string \"repl:\" ((:where p) 0) \":\" (:state p :delimiters) \"> \") buf))"
+    " nil (curenv))";
+
+static void show_error(const char *msg)
 {
-    ESP_LOGI(TAG, "%s: PSRAM free %u KB, internal free %u KB", when,
-             (unsigned)(heap_caps_get_free_size(MALLOC_CAP_SPIRAM) / 1024),
-             (unsigned)(heap_caps_get_free_size(MALLOC_CAP_INTERNAL) / 1024));
+    bsp_display_lock(0);
+    lv_obj_t *label = lv_label_create(lv_screen_active());
+    lv_label_set_text_fmt(label, "main.janet failed:\n%s", msg);
+    lv_label_set_long_mode(label, LV_LABEL_LONG_WRAP);
+    lv_obj_set_width(label, lv_pct(90));
+    lv_obj_set_style_text_color(label, lv_color_hex(0xff4040), 0);
+    lv_obj_center(label);
+    bsp_display_unlock();
 }
 
-static void eval(JanetTable *env, const char *src)
+/* Failsafe: a failing startup script is reported, and the REPL starts anyway */
+static void run_startup_file(JanetTable *env)
 {
+    FILE *f = fopen(STARTUP_FILE, "rb");
+    if (!f) {
+        ESP_LOGW(TAG, "%s not found, starting the REPL only", STARTUP_FILE);
+        return;
+    }
+    JanetBuffer *src = janet_buffer(4096);
+    janet_gcroot(janet_wrap_buffer(src));
+    uint8_t chunk[512];
+    size_t n;
+    while ((n = fread(chunk, 1, sizeof chunk, f)) > 0) {
+        janet_buffer_push_bytes(src, chunk, (int32_t)n);
+    }
+    fclose(f);
+
     Janet out;
     int64_t t0 = esp_timer_get_time();
-    int status = janet_dostring(env, src, "smoke", &out);
-    int64_t dt = esp_timer_get_time() - t0;
-    ESP_LOGI(TAG, "%s => %s (status %d, %lld us)", src, (const char *)janet_to_string(out), status, dt);
+    int status = janet_dobytes(env, src->data, src->count, "main.janet", &out); /* prints errors itself */
+    janet_gcunroot(janet_wrap_buffer(src));
+    if (status) {
+        show_error((const char *)janet_to_string(out));
+    } else {
+        ESP_LOGI(TAG, "main.janet ran in %lld ms", (esp_timer_get_time() - t0) / 1000);
+    }
 }
 
 static void janet_task(void *arg)
 {
-    log_mem("before init");
-    int64_t t0 = esp_timer_get_time();
     janet_init();
-    JanetTable *env = janet_core_env(NULL); // unmarshals the boot image: the expensive part
-    ESP_LOGI(TAG, "startup %lld ms", (esp_timer_get_time() - t0) / 1000);
-    log_mem("after core env");
+    JanetTable *env = janet_core_env(NULL);
+    lv_janet_register(env);
 
-    eval(env, "(+ 1 2)");
-    eval(env, "(string/format \"%q\" {:a 1 :b [1 2 3]})");
-    eval(env, "(do (defn fib [n] (if (< n 2) n (+ (fib (- n 1)) (fib (- n 2))))) (fib 20))");
-    eval(env, "(peg/match ~(* \"lv\" (capture :d+)) \"lv92\")");
-    eval(env, "(do (def f (fiber/new (fn [] (yield 1) (yield 2) 3))) [(resume f) (resume f) (resume f)])");
-    eval(env, "(error \"expected failure\")");
-    janet_collect();
-    log_mem("after gc");
-    ESP_LOGI(TAG, "C stack high-water mark: %u bytes free", (unsigned)uxTaskGetStackHighWaterMark(NULL));
-    vTaskDelete(NULL);
+    if (bsp_spiffs_mount() == ESP_OK) {
+        run_startup_file(env);
+    } else {
+        ESP_LOGE(TAG, "SPIFFS mount failed, starting the REPL only");
+    }
+
+    for (;;) {
+        if (janet_dostring(env, REPL_SRC, "repl", NULL)) {
+            vTaskDelay(pdMS_TO_TICKS(1000)); // the REPL itself failed: do not flood the log
+        }
+    }
 }
 
 void janet_start(void)
 {
-    // shortcut: 32 KB C stack is a first guess; check the high-water mark log and adjust
+    // Blocking reads with a timeout, so the REPL can run UI events while it waits
+    usb_serial_jtag_driver_config_t cfg = USB_SERIAL_JTAG_DRIVER_CONFIG_DEFAULT();
+    cfg.rx_buffer_size = 4096; // room for a pasted or sent file
+    ESP_ERROR_CHECK(usb_serial_jtag_driver_install(&cfg));
+    usb_serial_jtag_vfs_use_driver();
+
+    // shortcut: 32 KB C stack, measured ~6 KB for small code; raise it for deep recursion
     xTaskCreatePinnedToCore(janet_task, "janet", 32 * 1024, NULL, 3, NULL, 1);
 }

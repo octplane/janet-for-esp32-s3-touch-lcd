@@ -1,0 +1,377 @@
+/* Janet bindings for LVGL (lv/...) and the board (esp/...).
+ *
+ * Rules that keep LVGL and Janet safe together:
+ * - Check and convert every argument BEFORE taking the LVGL lock: janet_panic longjmps out of
+ *   the function and would leave the lock held.
+ * - LVGL event callbacks run in the LVGL task. They only queue (handler id, event code); the
+ *   Janet task runs the handlers in lv_janet_dispatch_events(), called while the REPL waits.
+ * - Lisp values never own LVGL objects: GC drops the wrapper, (lv/del obj) deletes the object.
+ *   A delete callback clears the wrapper so a stale reference raises an error, not a crash. */
+#include <stdio.h>
+#include <string.h>
+#include "bsp/esp-bsp.h"
+#include "driver/usb_serial_jtag.h"
+#include "esp_heap_caps.h"
+#include "esp_timer.h"
+#include "freertos/FreeRTOS.h"
+#include "freertos/queue.h"
+#include "janet.h"
+#include "lvgl.h"
+
+#define LOCKED(stmt) do { bsp_display_lock(0); stmt; bsp_display_unlock(); } while (0)
+
+typedef struct {
+    uint32_t id;
+    lv_event_code_t code;
+} queued_event_t;
+
+static QueueHandle_t event_queue;
+static JanetTable *handlers; /* handler id -> Janet function */
+static uint32_t next_handler_id = 1;
+
+/* ---- lv/obj abstract type ---- */
+
+typedef struct {
+    lv_obj_t *obj; /* NULL once LVGL deleted the object */
+} lvobj_t;
+
+static void on_obj_deleted(lv_event_t *e)
+{
+    ((lvobj_t *)lv_event_get_user_data(e))->obj = NULL;
+}
+
+static int lvobj_gc(void *p, size_t len)
+{
+    (void)len;
+    lvobj_t *w = p;
+    LOCKED(if (w->obj) lv_obj_remove_event_cb_with_user_data(w->obj, on_obj_deleted, w));
+    return 0;
+}
+
+static void lvobj_tostring(void *p, JanetBuffer *b)
+{
+    lvobj_t *w = p;
+    if (w->obj) {
+        char addr[24];
+        snprintf(addr, sizeof addr, "%p", (void *)w->obj); /* janet_formatb's %p formats Janet values */
+        janet_buffer_push_cstring(b, addr);
+    } else {
+        janet_buffer_push_cstring(b, "deleted");
+    }
+}
+
+static const JanetAbstractType lvobj_type = {
+    .name = "lv/obj",
+    .gc = lvobj_gc,
+    .tostring = lvobj_tostring,
+};
+
+/* Call with the LVGL lock held */
+static Janet wrap_obj(lv_obj_t *obj)
+{
+    lvobj_t *w = janet_abstract(&lvobj_type, sizeof(lvobj_t));
+    w->obj = obj;
+    lv_obj_add_event_cb(obj, on_obj_deleted, LV_EVENT_DELETE, w);
+    return janet_wrap_abstract(w);
+}
+
+static lv_obj_t *get_obj(const Janet *argv, int32_t n)
+{
+    lvobj_t *w = janet_getabstract(argv, n, &lvobj_type);
+    if (!w->obj) {
+        janet_panic("lv/obj was deleted");
+    }
+    return w->obj;
+}
+
+/* ---- keyword tables ---- */
+
+typedef struct {
+    const char *name;
+    int value;
+} kw_t;
+
+static const kw_t EVENTS[] = {
+    {"clicked", LV_EVENT_CLICKED},
+    {"pressed", LV_EVENT_PRESSED},
+    {"released", LV_EVENT_RELEASED},
+    {"long-pressed", LV_EVENT_LONG_PRESSED},
+    {"value-changed", LV_EVENT_VALUE_CHANGED},
+    {NULL, 0},
+};
+
+static const kw_t ALIGNS[] = {
+    {"center", LV_ALIGN_CENTER},
+    {"top-left", LV_ALIGN_TOP_LEFT},
+    {"top-mid", LV_ALIGN_TOP_MID},
+    {"top-right", LV_ALIGN_TOP_RIGHT},
+    {"bottom-left", LV_ALIGN_BOTTOM_LEFT},
+    {"bottom-mid", LV_ALIGN_BOTTOM_MID},
+    {"bottom-right", LV_ALIGN_BOTTOM_RIGHT},
+    {"left-mid", LV_ALIGN_LEFT_MID},
+    {"right-mid", LV_ALIGN_RIGHT_MID},
+    {NULL, 0},
+};
+
+static int get_kw(const Janet *argv, int32_t n, const kw_t *table)
+{
+    const uint8_t *kw = janet_getkeyword(argv, n);
+    for (const kw_t *k = table; k->name; k++) {
+        if (!strcmp((const char *)kw, k->name)) {
+            return k->value;
+        }
+    }
+    janet_panicf("unknown keyword :%S", kw);
+}
+
+/* ---- events ---- */
+
+static void on_event(lv_event_t *e)
+{
+    queued_event_t ev = {(uint32_t)(uintptr_t)lv_event_get_user_data(e), lv_event_get_code(e)};
+    if (xQueueSend(event_queue, &ev, 0) != pdTRUE) {
+        printf("lv: event queue full, event dropped\n");
+    }
+}
+
+void lv_janet_dispatch_events(void)
+{
+    queued_event_t ev;
+    while (xQueueReceive(event_queue, &ev, 0) == pdTRUE) {
+        Janet key = janet_wrap_number(ev.id);
+        if (ev.code == LV_EVENT_DELETE) {
+            janet_table_remove(handlers, key);
+            continue;
+        }
+        Janet fn = janet_table_get(handlers, key);
+        if (!janet_checktype(fn, JANET_FUNCTION)) {
+            continue;
+        }
+        Janet out;
+        JanetFiber *fiber = NULL;
+        if (janet_pcall(janet_unwrap_function(fn), 0, NULL, &out, &fiber) != JANET_SIGNAL_OK) {
+            janet_stacktrace(fiber, out);
+        }
+    }
+}
+
+/* ---- lv/... functions ---- */
+
+static Janet cfun_screen(int32_t argc, Janet *argv)
+{
+    (void)argv;
+    janet_fixarity(argc, 0);
+    Janet out;
+    LOCKED(out = wrap_obj(lv_screen_active()));
+    return out;
+}
+
+typedef lv_obj_t *(*create_fn)(lv_obj_t *parent);
+
+static Janet create(int32_t argc, Janet *argv, create_fn fn)
+{
+    janet_arity(argc, 0, 1);
+    lv_obj_t *parent = argc ? get_obj(argv, 0) : NULL;
+    Janet out;
+    LOCKED(out = wrap_obj(fn(parent ? parent : lv_screen_active())));
+    return out;
+}
+
+static Janet cfun_obj(int32_t argc, Janet *argv) { return create(argc, argv, lv_obj_create); }
+static Janet cfun_label(int32_t argc, Janet *argv) { return create(argc, argv, lv_label_create); }
+static Janet cfun_button(int32_t argc, Janet *argv) { return create(argc, argv, lv_button_create); }
+
+static Janet cfun_set_text(int32_t argc, Janet *argv)
+{
+    janet_fixarity(argc, 2);
+    lv_obj_t *obj = get_obj(argv, 0);
+    const char *text = (const char *)janet_to_string(argv[1]); /* any value, like `string` */
+    if (!lv_obj_check_type(obj, &lv_label_class)) {
+        janet_panic("lv/set-text needs a label");
+    }
+    LOCKED(lv_label_set_text(obj, text));
+    return argv[0];
+}
+
+static Janet cfun_center(int32_t argc, Janet *argv)
+{
+    janet_fixarity(argc, 1);
+    lv_obj_t *obj = get_obj(argv, 0);
+    LOCKED(lv_obj_center(obj));
+    return argv[0];
+}
+
+static Janet cfun_align(int32_t argc, Janet *argv)
+{
+    janet_arity(argc, 2, 4);
+    lv_obj_t *obj = get_obj(argv, 0);
+    int align = get_kw(argv, 1, ALIGNS);
+    int32_t x = janet_optinteger(argv, argc, 2, 0);
+    int32_t y = janet_optinteger(argv, argc, 3, 0);
+    LOCKED(lv_obj_align(obj, align, x, y));
+    return argv[0];
+}
+
+static Janet cfun_pos(int32_t argc, Janet *argv)
+{
+    janet_fixarity(argc, 3);
+    lv_obj_t *obj = get_obj(argv, 0);
+    int32_t x = janet_getinteger(argv, 1), y = janet_getinteger(argv, 2);
+    LOCKED(lv_obj_set_pos(obj, x, y));
+    return argv[0];
+}
+
+static Janet cfun_size(int32_t argc, Janet *argv)
+{
+    janet_fixarity(argc, 3);
+    lv_obj_t *obj = get_obj(argv, 0);
+    int32_t w = janet_getinteger(argv, 1), h = janet_getinteger(argv, 2);
+    LOCKED(lv_obj_set_size(obj, w, h));
+    return argv[0];
+}
+
+static Janet cfun_bg_color(int32_t argc, Janet *argv)
+{
+    janet_fixarity(argc, 2);
+    lv_obj_t *obj = get_obj(argv, 0);
+    lv_color_t c = lv_color_hex((uint32_t)janet_getinteger64(argv, 1));
+    LOCKED(lv_obj_set_style_bg_color(obj, c, 0); lv_obj_set_style_bg_opa(obj, LV_OPA_COVER, 0));
+    return argv[0];
+}
+
+static Janet cfun_text_color(int32_t argc, Janet *argv)
+{
+    janet_fixarity(argc, 2);
+    lv_obj_t *obj = get_obj(argv, 0);
+    lv_color_t c = lv_color_hex((uint32_t)janet_getinteger64(argv, 1));
+    LOCKED(lv_obj_set_style_text_color(obj, c, 0));
+    return argv[0];
+}
+
+static Janet cfun_del(int32_t argc, Janet *argv)
+{
+    janet_fixarity(argc, 1);
+    lv_obj_t *obj = get_obj(argv, 0);
+    LOCKED(lv_obj_delete(obj));
+    return janet_wrap_nil();
+}
+
+static Janet cfun_clean(int32_t argc, Janet *argv)
+{
+    janet_fixarity(argc, 1);
+    lv_obj_t *obj = get_obj(argv, 0);
+    LOCKED(lv_obj_clean(obj));
+    return argv[0];
+}
+
+static Janet cfun_on(int32_t argc, Janet *argv)
+{
+    janet_fixarity(argc, 3);
+    lv_obj_t *obj = get_obj(argv, 0);
+    lv_event_code_t code = get_kw(argv, 1, EVENTS);
+    JanetFunction *fn = janet_getfunction(argv, 2);
+    uint32_t id = next_handler_id++;
+    janet_table_put(handlers, janet_wrap_number(id), janet_wrap_function(fn));
+    LOCKED(lv_obj_add_event_cb(obj, on_event, code, (void *)(uintptr_t)id);
+           lv_obj_add_event_cb(obj, on_event, LV_EVENT_DELETE, (void *)(uintptr_t)id));
+    return argv[0];
+}
+
+static Janet cfun_touch(int32_t argc, Janet *argv)
+{
+    (void)argv;
+    janet_fixarity(argc, 0);
+    lv_indev_t *indev = bsp_display_get_input_dev();
+    if (!indev) {
+        janet_panic("no touch input device");
+    }
+    lv_point_t p = {0};
+    bool pressed = false;
+    LOCKED(lv_indev_get_point(indev, &p); pressed = lv_indev_get_state(indev) == LV_INDEV_STATE_PRESSED);
+    Janet t[3] = {janet_wrap_integer(p.x), janet_wrap_integer(p.y), janet_wrap_boolean(pressed)};
+    return janet_wrap_tuple(janet_tuple_n(t, 3));
+}
+
+/* ---- esp/... functions ---- */
+
+static Janet cfun_readline(int32_t argc, Janet *argv)
+{
+    janet_fixarity(argc, 2);
+    const char *prompt = janet_getcstring(argv, 0);
+    JanetBuffer *buf = janet_getbuffer(argv, 1);
+    fputs(prompt, stdout);
+    fflush(stdout);
+    for (;;) {
+        lv_janet_dispatch_events(); /* touch handlers run while the REPL waits for input */
+        uint8_t c;
+        if (usb_serial_jtag_read_bytes(&c, 1, pdMS_TO_TICKS(20)) <= 0 || c == '\r') {
+            continue;
+        }
+        janet_buffer_push_u8(buf, c);
+        if (c == '\n') {
+            return argv[1];
+        }
+    }
+}
+
+static Janet cfun_heap(int32_t argc, Janet *argv)
+{
+    (void)argv;
+    janet_fixarity(argc, 0);
+    JanetKV *st = janet_struct_begin(2);
+    janet_struct_put(st, janet_ckeywordv("psram-free"),
+                     janet_wrap_number(heap_caps_get_free_size(MALLOC_CAP_SPIRAM)));
+    janet_struct_put(st, janet_ckeywordv("internal-free"),
+                     janet_wrap_number(heap_caps_get_free_size(MALLOC_CAP_INTERNAL)));
+    return janet_wrap_struct(janet_struct_end(st));
+}
+
+static Janet cfun_millis(int32_t argc, Janet *argv)
+{
+    (void)argv;
+    janet_fixarity(argc, 0);
+    return janet_wrap_number((double)(esp_timer_get_time() / 1000));
+}
+
+static Janet cfun_sleep(int32_t argc, Janet *argv)
+{
+    janet_fixarity(argc, 1);
+    vTaskDelay(pdMS_TO_TICKS(janet_getinteger(argv, 0)));
+    return janet_wrap_nil();
+}
+
+static const JanetReg lv_cfuns[] = {
+    {"screen", cfun_screen, "(lv/screen)\n\nThe active screen."},
+    {"obj", cfun_obj, "(lv/obj &opt parent)\n\nCreate a base object (a container)."},
+    {"label", cfun_label, "(lv/label &opt parent)\n\nCreate a label."},
+    {"button", cfun_button, "(lv/button &opt parent)\n\nCreate a button. Put a label in it for text."},
+    {"set-text", cfun_set_text, "(lv/set-text label value)\n\nSet a label's text. Any value is converted with `string`."},
+    {"center", cfun_center, "(lv/center obj)\n\nCenter obj in its parent."},
+    {"align", cfun_align, "(lv/align obj align &opt x y)\n\nAlign obj in its parent. align is :center, :top-left, :top-mid, :top-right, :bottom-left, :bottom-mid, :bottom-right, :left-mid or :right-mid."},
+    {"pos", cfun_pos, "(lv/pos obj x y)\n\nSet the position in pixels, relative to the parent."},
+    {"size", cfun_size, "(lv/size obj w h)\n\nSet the size in pixels."},
+    {"bg-color", cfun_bg_color, "(lv/bg-color obj 0xRRGGBB)\n\nSet an opaque background color."},
+    {"text-color", cfun_text_color, "(lv/text-color obj 0xRRGGBB)\n\nSet the text color."},
+    {"del", cfun_del, "(lv/del obj)\n\nDelete obj and its children."},
+    {"clean", cfun_clean, "(lv/clean obj)\n\nDelete the children of obj."},
+    {"on", cfun_on, "(lv/on obj event f)\n\nCall (f) on event: :clicked, :pressed, :released, :long-pressed or :value-changed. Handlers run while the REPL waits for input."},
+    {"touch", cfun_touch, "(lv/touch)\n\nLast touch point and state: [x y pressed?]."},
+    {NULL, NULL, NULL},
+};
+
+static const JanetReg esp_cfuns[] = {
+    {"readline", cfun_readline, "(esp/readline prompt buf)\n\nPrint prompt, append one line of USB serial input to buf. Runs pending UI events while waiting."},
+    {"heap", cfun_heap, "(esp/heap)\n\nFree memory in bytes: {:psram-free n :internal-free n}."},
+    {"millis", cfun_millis, "(esp/millis)\n\nMilliseconds since boot."},
+    {"sleep", cfun_sleep, "(esp/sleep ms)\n\nBlock for ms milliseconds. UI events wait until it returns."},
+    {NULL, NULL, NULL},
+};
+
+void lv_janet_register(JanetTable *env)
+{
+    event_queue = xQueueCreate(32, sizeof(queued_event_t));
+    handlers = janet_table(16);
+    janet_gcroot(janet_wrap_table(handlers));
+    janet_cfuns_prefix(env, "lv", lv_cfuns);
+    janet_cfuns_prefix(env, "esp", esp_cfuns);
+}
