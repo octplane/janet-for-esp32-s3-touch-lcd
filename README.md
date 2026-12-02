@@ -62,13 +62,16 @@ To see boot logs and crashes, use `idf.py -p /dev/cu.usbmodem20301 monitor` (`Ct
 | `samples/button.janet` | A button with a tap counter (the default `main.janet`) |
 | `samples/images.janet` | `janet/sample.png` at two sizes, one pulsing with a timer |
 | `samples/gyro.janet` | A square that moves like a level's bubble when you tilt the board, with live sensor values |
+| `samples/buzzer.janet` | Six note buttons, and a tune played from a timer |
+| `samples/http.janet` | A button that fetches a page and shows the status, size and start of the body (needs Wi-Fi) |
 
 ```sh
 tools/repl.py samples/gyro.janet
 ```
 
 Each sample clears the screen first. Samples with a timer name it (`pulse`, `motion`), so you
-can stop it with `(lv/timer-del motion)`. To run a sample at boot, copy it to `janet/main.janet`
+can stop it with `(lv/timer-del motion)`. Clearing the screen also deletes the Wi-Fi label of the
+default `main.janet`, so its timer stops with `lv/obj was deleted`: this is expected. To run a sample at boot, copy it to `janet/main.janet`
 and flash.
 
 ### If `main.janet` fails

@@ -15,8 +15,11 @@ import serial
 port = serial.Serial()
 port.port = os.environ.get("ESPPORT", "/dev/cu.usbmodem20301")
 port.timeout = 0.1
-port.dtr = port.rts = False  # set before open: toggling them resets the ESP32-S3
+# RTS high with DTR low resets the ESP32-S3. The OS raises both on open, then pyserial applies DTR
+# before RTS: start with DTR high so that state never happens, and lower it after.
+port.dtr, port.rts = True, False
 port.open()
+port.dtr = False
 
 
 def print_device_output():
