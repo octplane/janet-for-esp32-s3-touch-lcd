@@ -53,6 +53,24 @@ before you flash.
 
 To see boot logs and crashes, use `idf.py -p /dev/cu.usbmodem20301 monitor` (`Ctrl-]` to exit).
 
+### Samples
+
+`samples/` holds small programs. They are not flashed: send one to the running board.
+
+| Sample | Shows |
+|---|---|
+| `samples/button.janet` | A button with a tap counter (the default `main.janet`) |
+| `samples/images.janet` | `janet/sample.png` at two sizes, one pulsing with a timer |
+| `samples/gyro.janet` | A square that rolls when you tilt the board, with live sensor values |
+
+```sh
+tools/repl.py samples/gyro.janet
+```
+
+Each sample clears the screen first. Samples with a timer name it (`pulse`, `motion`), so you
+can stop it with `(lv/timer-del motion)`. To run a sample at boot, copy it to `janet/main.janet`
+and flash.
+
 ### If `main.janet` fails
 
 The error is shown in red on the screen and printed on the serial port, and the REPL starts
