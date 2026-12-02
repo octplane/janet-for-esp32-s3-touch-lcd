@@ -36,6 +36,11 @@
   [image factor]
   nil)
 
+(defn lv/drop-image-cache
+  "Forget all decoded images, so files replaced on the board are read again by the next lv/set-src. Images already on screen keep their current pixels."
+  []
+  nil)
+
 (defn lv/set-text
   "Set a label's text. Any value is converted with `string`."
   [label value]
@@ -104,6 +109,16 @@
 (defn esp/readline
   "Print prompt, append one line of USB serial input to buf. Runs pending UI events while waiting."
   [prompt buf]
+  nil)
+
+(defn esp/ls
+  "Names of the files in /spiffs, as lv/set-src takes them, e.g. @[\"main.janet\" \"icons/logo.png\"]."
+  []
+  nil)
+
+(defn esp/rm
+  "Delete a file from /spiffs. name is as esp/ls shows it. Flashing restores the files from janet/."
+  [name]
   nil)
 
 (defn esp/heap

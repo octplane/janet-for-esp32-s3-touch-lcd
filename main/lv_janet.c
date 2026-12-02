@@ -9,7 +9,9 @@
  *   A delete callback clears the wrapper so a stale reference raises an error, not a crash. */
 #include <stdio.h>
 #include <string.h>
+#include <dirent.h>
 #include <sys/stat.h>
+#include <unistd.h>
 #include "bsp/esp-bsp.h"
 #include "driver/usb_serial_jtag.h"
 #include "esp_heap_caps.h"
@@ -239,6 +241,14 @@ static Janet cfun_set_scale(int32_t argc, Janet *argv)
     return argv[0];
 }
 
+static Janet cfun_drop_image_cache(int32_t argc, Janet *argv)
+{
+    (void)argv;
+    janet_fixarity(argc, 0);
+    LOCKED(lv_image_cache_drop(NULL); lv_image_header_cache_drop(NULL));
+    return janet_wrap_nil();
+}
+
 static Janet cfun_set_text(int32_t argc, Janet *argv)
 {
     janet_fixarity(argc, 2);
@@ -420,6 +430,37 @@ static Janet cfun_readline(int32_t argc, Janet *argv)
     }
 }
 
+/* Files in /spiffs, named as lv/set-src names them. SPIFFS is flat: "icons/a.png" is one name. */
+static Janet cfun_ls(int32_t argc, Janet *argv)
+{
+    (void)argv;
+    janet_fixarity(argc, 0);
+    DIR *dir = opendir("/spiffs");
+    if (!dir) {
+        janet_panic("cannot open /spiffs");
+    }
+    JanetArray *names = janet_array(16);
+    for (struct dirent *e; (e = readdir(dir));) {
+        janet_array_push(names, janet_cstringv(e->d_name));
+    }
+    closedir(dir);
+    return janet_wrap_array(names);
+}
+
+static Janet cfun_rm(int32_t argc, Janet *argv)
+{
+    janet_fixarity(argc, 1);
+    const char *name = janet_getcstring(argv, 0);
+    char path[64];
+    if (snprintf(path, sizeof path, "/spiffs/%s", name) >= (int)sizeof path) {
+        janet_panic("file name too long");
+    }
+    if (unlink(path) != 0) {
+        janet_panicf("cannot remove %s from /spiffs", name);
+    }
+    return janet_wrap_nil();
+}
+
 static Janet cfun_heap(int32_t argc, Janet *argv)
 {
     (void)argv;
@@ -454,6 +495,7 @@ static const JanetReg lv_cfuns[] = {
     {"image", cfun_image, "(lv/image &opt parent)\n\nCreate an image. Set the file with lv/set-src."},
     {"set-src", cfun_set_src, "(lv/set-src image file)\n\nShow file from /spiffs (the janet/ folder), e.g. \"logo.png\". PNG, JPEG and BMP are supported. Decoded images are cached."},
     {"set-scale", cfun_set_scale, "(lv/set-scale image factor)\n\nScale an image, 1 is the original size."},
+    {"drop-image-cache", cfun_drop_image_cache, "(lv/drop-image-cache)\n\nForget all decoded images, so files replaced on the board are read again by the next lv/set-src. Images already on screen keep their current pixels."},
     {"set-text", cfun_set_text, "(lv/set-text label value)\n\nSet a label's text. Any value is converted with `string`."},
     {"center", cfun_center, "(lv/center obj)\n\nCenter obj in its parent."},
     {"align", cfun_align, "(lv/align obj align &opt x y)\n\nAlign obj in its parent. align is :center, :top-left, :top-mid, :top-right, :bottom-left, :bottom-mid, :bottom-right, :left-mid or :right-mid."},
@@ -472,6 +514,8 @@ static const JanetReg lv_cfuns[] = {
 
 static const JanetReg esp_cfuns[] = {
     {"readline", cfun_readline, "(esp/readline prompt buf)\n\nPrint prompt, append one line of USB serial input to buf. Runs pending UI events while waiting."},
+    {"ls", cfun_ls, "(esp/ls)\n\nNames of the files in /spiffs, as lv/set-src takes them, e.g. @[\"main.janet\" \"icons/logo.png\"]."},
+    {"rm", cfun_rm, "(esp/rm name)\n\nDelete a file from /spiffs. name is as esp/ls shows it. Flashing restores the files from janet/."},
     {"heap", cfun_heap, "(esp/heap)\n\nFree memory in bytes: {:psram-free n :internal-free n}."},
     {"millis", cfun_millis, "(esp/millis)\n\nMilliseconds since boot."},
     {"sleep", cfun_sleep, "(esp/sleep ms)\n\nBlock for ms milliseconds. UI events wait until it returns."},

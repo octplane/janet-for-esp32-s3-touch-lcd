@@ -4,8 +4,8 @@
 
 Functions the firmware adds to Janet. In the REPL, `(doc name)` shows the same text. Each entry names the C function that implements it and the LVGL, driver or ESP-IDF functions it calls, to find more details in their documentation.
 
-- [Display and touch (LVGL)](#display-and-touch-lvgl): [`lv/screen`](#lvscreen) [`lv/obj`](#lvobj) [`lv/label`](#lvlabel) [`lv/button`](#lvbutton) [`lv/image`](#lvimage) [`lv/set-src`](#lvset-src) [`lv/set-scale`](#lvset-scale) [`lv/set-text`](#lvset-text) [`lv/center`](#lvcenter) [`lv/align`](#lvalign) [`lv/set-pos`](#lvset-pos) [`lv/set-size`](#lvset-size) [`lv/set-bg-color`](#lvset-bg-color) [`lv/set-text-color`](#lvset-text-color) [`lv/del`](#lvdel) [`lv/clean`](#lvclean) [`lv/on`](#lvon) [`lv/timer`](#lvtimer) [`lv/timer-del`](#lvtimer-del) [`lv/touch`](#lvtouch)
-- [Board](#board): [`esp/readline`](#espreadline) [`esp/heap`](#espheap) [`esp/millis`](#espmillis) [`esp/sleep`](#espsleep)
+- [Display and touch (LVGL)](#display-and-touch-lvgl): [`lv/screen`](#lvscreen) [`lv/obj`](#lvobj) [`lv/label`](#lvlabel) [`lv/button`](#lvbutton) [`lv/image`](#lvimage) [`lv/set-src`](#lvset-src) [`lv/set-scale`](#lvset-scale) [`lv/drop-image-cache`](#lvdrop-image-cache) [`lv/set-text`](#lvset-text) [`lv/center`](#lvcenter) [`lv/align`](#lvalign) [`lv/set-pos`](#lvset-pos) [`lv/set-size`](#lvset-size) [`lv/set-bg-color`](#lvset-bg-color) [`lv/set-text-color`](#lvset-text-color) [`lv/del`](#lvdel) [`lv/clean`](#lvclean) [`lv/on`](#lvon) [`lv/timer`](#lvtimer) [`lv/timer-del`](#lvtimer-del) [`lv/touch`](#lvtouch)
+- [Board](#board): [`esp/readline`](#espreadline) [`esp/ls`](#espls) [`esp/rm`](#esprm) [`esp/heap`](#espheap) [`esp/millis`](#espmillis) [`esp/sleep`](#espsleep)
 - [Motion sensor](#motion-sensor): [`imu/read`](#imuread)
 - [Buzzer](#buzzer): [`buzzer/tone`](#buzzertone) [`buzzer/off`](#buzzeroff)
 - [Wi-Fi](#wi-fi): [`wifi/connect`](#wificonnect) [`wifi/disconnect`](#wifidisconnect) [`wifi/status`](#wifistatus) [`wifi/scan`](#wifiscan)
@@ -84,6 +84,16 @@ C: `cfun_set_src` · calls: `lv_image_decoder_get_info`, `lv_image_set_src`
 Scale an image, 1 is the original size.
 
 C: `cfun_set_scale` · calls: `lv_image_set_scale`
+
+### lv/drop-image-cache
+
+```janet
+(lv/drop-image-cache)
+```
+
+Forget all decoded images, so files replaced on the board are read again by the next lv/set-src. Images already on screen keep their current pixels.
+
+C: `cfun_drop_image_cache` · calls: `lv_image_cache_drop`, `lv_image_header_cache_drop`
 
 ### lv/set-text
 
@@ -228,6 +238,26 @@ Implemented in `main/lv_janet.c`.
 Print prompt, append one line of USB serial input to buf. Runs pending UI events while waiting.
 
 C: `cfun_readline` · calls: `lv_janet_dispatch_events`, `usb_serial_jtag_read_bytes`
+
+### esp/ls
+
+```janet
+(esp/ls)
+```
+
+Names of the files in /spiffs, as lv/set-src takes them, e.g. @["main.janet" "icons/logo.png"].
+
+C: `cfun_ls` · calls: none
+
+### esp/rm
+
+```janet
+(esp/rm name)
+```
+
+Delete a file from /spiffs. name is as esp/ls shows it. Flashing restores the files from janet/.
+
+C: `cfun_rm` · calls: none
 
 ### esp/heap
 
