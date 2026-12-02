@@ -1,5 +1,5 @@
 {
-  description = "ESP32-S3-Touch-LCD-1.69 Brookesia app";
+  description = "ESP32-S3-Touch-LCD-1.69 LVGL app";
 
   inputs = {
     esp-dev.url = "github:mirrexagon/nixpkgs-esp-dev";

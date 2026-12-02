@@ -1,38 +1,27 @@
 #include "bsp/esp-bsp.h"
-#include "esp_brookesia.hpp"
-#define ESP_UTILS_LOG_TAG "Main"
-#include "esp_lib_utils.h"
+#include "esp_check.h"
+#include "lvgl.h"
 
-using namespace esp_brookesia;
-using namespace esp_brookesia::gui;
-using namespace esp_brookesia::systems::phone;
+static const char *TAG = "main";
+
+static void ui_create(lv_obj_t *screen)
+{
+    lv_obj_t *label = lv_label_create(screen);
+    lv_label_set_text(label, "Hello from\nESP32-S3-Touch-LCD-1.69");
+    lv_obj_set_style_text_align(label, LV_TEXT_ALIGN_CENTER, 0);
+    lv_obj_center(label);
+}
 
 extern "C" void app_main(void)
 {
-    bsp_display_cfg_t cfg = {
-        .lvgl_port_cfg = {
-            .task_priority = 4,
-            .task_stack = 10 * 1024, // Brookesia needs more than the 4 KiB default
-            .task_affinity = -1,
-            .task_max_sleep_ms = 500,
-            .timer_period_ms = 5,
-        },
-        .buffer_size = BSP_LCD_H_RES * CONFIG_BSP_DISPLAY_LVGL_BUF_HEIGHT,
-        .double_buffer = false,
-        .flags = {.buff_dma = true, .buff_spiram = false},
-    };
-    ESP_UTILS_CHECK_NULL_EXIT(bsp_display_start_with_config(&cfg), "Start display failed");
-    ESP_UTILS_CHECK_ERROR_EXIT(bsp_display_backlight_on(), "Backlight on failed");
+    // Starts SPI, ST7789, CST816 touch and the LVGL task
+    if (bsp_display_start() == nullptr) {
+        ESP_LOGE(TAG, "Start display failed");
+        return;
+    }
+    ESP_ERROR_CHECK(bsp_display_backlight_on());
 
-    LvLock::registerCallbacks(
-        [](int timeout_ms) { return bsp_display_lock(timeout_ms < 0 ? 0 : (timeout_ms == 0 ? 1 : timeout_ms)); },
-        []() { bsp_display_unlock(); return true; });
-
-    auto *phone = new Phone(); // lives forever; default dark stylesheet matches 240x280
-    LvLockGuard gui_guard;
-    ESP_UTILS_CHECK_FALSE_EXIT(phone->begin(), "Phone begin failed");
-
-    std::vector<systems::base::Manager::RegistryAppInfo> apps;
-    ESP_UTILS_CHECK_FALSE_EXIT(phone->initAppFromRegistry(apps), "Init apps failed");
-    ESP_UTILS_CHECK_FALSE_EXIT(phone->installAppFromRegistry(apps), "Install apps failed");
+    bsp_display_lock(0); // LVGL is not thread-safe: hold its lock outside the LVGL task
+    ui_create(lv_screen_active());
+    bsp_display_unlock();
 }
