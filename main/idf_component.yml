@@ -1,0 +1,10 @@
+dependencies:
+  idf: ">=5.5,<5.6"
+  # 1.0.4 is the BSP version the factory firmware was built with (same day)
+  waveshare/esp32_s3_touch_lcd_1_69: "~1.0.4"
+  lvgl/lvgl: "9.2.*"
+  # v0.6 is the last line with the Phone shell; it is not on the registry, so pin the git commit
+  brookesia_core:
+    git: https://github.com/espressif/esp-brookesia.git
+    path: core/brookesia_core
+    version: b22c488f50bafe53342c8e171081bd736396ef58 # release/v0.6, 2026-04-23
