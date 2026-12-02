@@ -24,7 +24,7 @@ rel = lambda p: os.path.relpath(os.path.abspath(p), root)
 TABLE = re.compile(r"static const JanetReg (\w+)_cfuns\[\] = \{(.*?)\n\};", re.S)
 ENTRY = re.compile(r'\{"([^"]+)",\s*(\w+),\s*("(?:[^"\\]|\\.)*")\}')
 # Calls worth showing in the doc: LVGL, the IMU driver, the board package and ESP-IDF
-CALL = re.compile(r"\b(lv_\w+|qmi8658_\w+|bsp_\w+|heap_caps_\w+|esp_timer_\w+|usb_serial_jtag_\w+|vTaskDelay)\s*\(")
+CALL = re.compile(r"\b(lv_\w+|qmi8658_\w+|bsp_\w+|heap_caps_\w+|esp_timer_\w+|usb_serial_jtag_\w+|vTaskDelay|ledc_\w+|esp_wifi_\w+|esp_netif_\w+|nvs_flash_\w+)\s*\(")
 PASSED = re.compile(r"create\(argc, argv, (lv_\w+)\)")  # constructors pass the LVGL function
 NOISE = {"lv_obj_check_type"}  # argument validation, not what the binding does
 
@@ -84,7 +84,7 @@ with open(stubs_path, "w", encoding="utf-8") as out:
             # Bodies return nil: janet-lsp runs top-level defs such as (def scr (lv/screen))
             out.write(f"\n(defn {b['name']}\n  {json.dumps(b['text'])}\n  [{b['params']}]\n  nil)\n")
 
-GROUP_TITLES = {"lv": "Display and touch (LVGL)", "esp": "Board", "imu": "Motion sensor"}
+GROUP_TITLES = {"lv": "Display and touch (LVGL)", "esp": "Board", "imu": "Motion sensor", "buzzer": "Buzzer", "wifi": "Wi-Fi"}
 # Heading anchors as Markdown renderers build them: lower case, spaces to hyphens, punctuation dropped
 anchor = lambda title: re.sub(r"[^a-z0-9_-]", "", title.lower().replace(" ", "-"))
 
