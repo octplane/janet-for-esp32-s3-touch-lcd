@@ -27,7 +27,7 @@ typedef struct {
 } queued_event_t;
 
 static QueueHandle_t event_queue;
-static JanetTable *handlers; /* handler id -> Janet function */
+static JanetTable *handlers; /* handler id -> [f obj event] for lv/on, f for lv/timer */
 static JanetTable *timers;   /* handler id -> pointer to its lv_timer_t */
 static uint32_t next_handler_id = 1;
 
@@ -145,13 +145,24 @@ void lv_janet_dispatch_events(void)
             janet_table_remove(handlers, key);
             continue;
         }
-        Janet fn = janet_table_get(handlers, key);
-        if (!janet_checktype(fn, JANET_FUNCTION)) {
-            continue;
+        Janet handler = janet_table_get(handlers, key);
+        JanetFunction *fn;
+        int32_t argc = 0;
+        Janet args[2];
+        if (janet_checktype(handler, JANET_TUPLE)) { /* lv/on: (f obj event) */
+            const Janet *h = janet_unwrap_tuple(handler);
+            fn = janet_unwrap_function(h[0]);
+            args[0] = h[1];
+            args[1] = h[2];
+            argc = 2;
+        } else if (janet_checktype(handler, JANET_FUNCTION)) { /* lv/timer: (f) */
+            fn = janet_unwrap_function(handler);
+        } else {
+            continue; /* already removed: event queued before lv/timer-del or deletion */
         }
         Janet out;
         JanetFiber *fiber = NULL;
-        if (janet_pcall(janet_unwrap_function(fn), 0, NULL, &out, &fiber) != JANET_SIGNAL_OK) {
+        if (janet_pcall(fn, argc, args, &out, &fiber) != JANET_SIGNAL_OK) {
             janet_stacktrace(fiber, out);
             Janet timer = janet_table_get(timers, key);
             if (!janet_checktype(timer, JANET_NIL)) { /* would fail again on every tick */
@@ -213,13 +224,13 @@ static Janet cfun_set_src(int32_t argc, Janet *argv)
     return argv[0];
 }
 
-static Janet cfun_image_scale(int32_t argc, Janet *argv)
+static Janet cfun_set_scale(int32_t argc, Janet *argv)
 {
     janet_fixarity(argc, 2);
     lv_obj_t *obj = get_obj(argv, 0);
     double factor = janet_getnumber(argv, 1);
     if (!lv_obj_check_type(obj, &lv_image_class)) {
-        janet_panic("lv/image-scale needs an image");
+        janet_panic("lv/set-scale needs an image");
     }
     if (factor <= 0 || factor > 100) {
         janet_panic("scale factor must be in ]0, 100]");
@@ -259,7 +270,7 @@ static Janet cfun_align(int32_t argc, Janet *argv)
     return argv[0];
 }
 
-static Janet cfun_pos(int32_t argc, Janet *argv)
+static Janet cfun_set_pos(int32_t argc, Janet *argv)
 {
     janet_fixarity(argc, 3);
     lv_obj_t *obj = get_obj(argv, 0);
@@ -268,7 +279,7 @@ static Janet cfun_pos(int32_t argc, Janet *argv)
     return argv[0];
 }
 
-static Janet cfun_size(int32_t argc, Janet *argv)
+static Janet cfun_set_size(int32_t argc, Janet *argv)
 {
     janet_fixarity(argc, 3);
     lv_obj_t *obj = get_obj(argv, 0);
@@ -277,7 +288,7 @@ static Janet cfun_size(int32_t argc, Janet *argv)
     return argv[0];
 }
 
-static Janet cfun_bg_color(int32_t argc, Janet *argv)
+static Janet cfun_set_bg_color(int32_t argc, Janet *argv)
 {
     janet_fixarity(argc, 2);
     lv_obj_t *obj = get_obj(argv, 0);
@@ -286,7 +297,7 @@ static Janet cfun_bg_color(int32_t argc, Janet *argv)
     return argv[0];
 }
 
-static Janet cfun_text_color(int32_t argc, Janet *argv)
+static Janet cfun_set_text_color(int32_t argc, Janet *argv)
 {
     janet_fixarity(argc, 2);
     lv_obj_t *obj = get_obj(argv, 0);
@@ -311,14 +322,24 @@ static Janet cfun_clean(int32_t argc, Janet *argv)
     return argv[0];
 }
 
+static bool accepts_args(const JanetFunction *fn, int32_t n)
+{
+    const JanetFuncDef *def = fn->def;
+    return def->min_arity <= n && (def->max_arity >= n || (def->flags & JANET_FUNCDEF_FLAG_VARARG));
+}
+
 static Janet cfun_on(int32_t argc, Janet *argv)
 {
     janet_fixarity(argc, 3);
     lv_obj_t *obj = get_obj(argv, 0);
     lv_event_code_t code = get_kw(argv, 1, EVENTS);
     JanetFunction *fn = janet_getfunction(argv, 2);
+    if (!accepts_args(fn, 2)) { /* fail here, not on every event */
+        janet_panic("handler must take two arguments: (fn [obj event] ...)");
+    }
     uint32_t id = next_handler_id++;
-    janet_table_put(handlers, janet_wrap_number(id), janet_wrap_function(fn));
+    Janet handler[3] = {argv[2], argv[0], argv[1]};
+    janet_table_put(handlers, janet_wrap_number(id), janet_wrap_tuple(janet_tuple_n(handler, 3)));
     LOCKED(lv_obj_add_event_cb(obj, on_event, code, (void *)(uintptr_t)id);
            lv_obj_add_event_cb(obj, on_event, LV_EVENT_DELETE, (void *)(uintptr_t)id));
     return argv[0];
@@ -432,17 +453,17 @@ static const JanetReg lv_cfuns[] = {
     {"button", cfun_button, "(lv/button &opt parent)\n\nCreate a button. Put a label in it for text."},
     {"image", cfun_image, "(lv/image &opt parent)\n\nCreate an image. Set the file with lv/set-src."},
     {"set-src", cfun_set_src, "(lv/set-src image file)\n\nShow file from /spiffs (the janet/ folder), e.g. \"logo.png\". PNG, JPEG and BMP are supported. Decoded images are cached."},
-    {"image-scale", cfun_image_scale, "(lv/image-scale image factor)\n\nScale an image, 1 is the original size."},
+    {"set-scale", cfun_set_scale, "(lv/set-scale image factor)\n\nScale an image, 1 is the original size."},
     {"set-text", cfun_set_text, "(lv/set-text label value)\n\nSet a label's text. Any value is converted with `string`."},
     {"center", cfun_center, "(lv/center obj)\n\nCenter obj in its parent."},
     {"align", cfun_align, "(lv/align obj align &opt x y)\n\nAlign obj in its parent. align is :center, :top-left, :top-mid, :top-right, :bottom-left, :bottom-mid, :bottom-right, :left-mid or :right-mid."},
-    {"pos", cfun_pos, "(lv/pos obj x y)\n\nSet the position in pixels, relative to the parent."},
-    {"size", cfun_size, "(lv/size obj w h)\n\nSet the size in pixels."},
-    {"bg-color", cfun_bg_color, "(lv/bg-color obj rgb)\n\nSet an opaque background color, rgb as 0xRRGGBB."},
-    {"text-color", cfun_text_color, "(lv/text-color obj rgb)\n\nSet the text color, rgb as 0xRRGGBB."},
+    {"set-pos", cfun_set_pos, "(lv/set-pos obj x y)\n\nSet the position in pixels, relative to the parent."},
+    {"set-size", cfun_set_size, "(lv/set-size obj w h)\n\nSet the size in pixels."},
+    {"set-bg-color", cfun_set_bg_color, "(lv/set-bg-color obj rgb)\n\nSet an opaque background color, rgb as 0xRRGGBB."},
+    {"set-text-color", cfun_set_text_color, "(lv/set-text-color obj rgb)\n\nSet the text color, rgb as 0xRRGGBB."},
     {"del", cfun_del, "(lv/del obj)\n\nDelete obj and its children."},
     {"clean", cfun_clean, "(lv/clean obj)\n\nDelete the children of obj."},
-    {"on", cfun_on, "(lv/on obj event f)\n\nCall (f) on event: :clicked, :pressed, :released, :long-pressed or :value-changed. Handlers run while the REPL waits for input."},
+    {"on", cfun_on, "(lv/on obj event f)\n\nCall (f obj event) on event: :clicked, :pressed, :released, :long-pressed or :value-changed. Handlers run while the REPL waits for input."},
     {"timer", cfun_timer, "(lv/timer ms f)\n\nCall (f) every ms milliseconds. Returns an id for lv/timer-del. Runs while the REPL waits for input, so with a resolution of about 20 ms. A timer whose handler raises an error is stopped."},
     {"timer-del", cfun_timer_del, "(lv/timer-del id)\n\nStop the timer created by lv/timer."},
     {"touch", cfun_touch, "(lv/touch)\n\nLast touch point and state: [x y pressed?]."},

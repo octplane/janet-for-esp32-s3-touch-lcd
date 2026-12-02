@@ -3,13 +3,13 @@ idf_component_register(
     INCLUDE_DIRS "."
     PRIV_REQUIRES janet esp_driver_usb_serial_jtag esp_timer)
 
-# Keep the editor's view of the bindings (janet-lsp stubs) in step with the C binding tables
+# Keep the editor stubs and the API reference in step with the C binding tables
 idf_build_get_property(python PYTHON)
-set(lsp_stubs "${CMAKE_SOURCE_DIR}/.janet-lsp/startup.janet")
 set(binding_srcs "${CMAKE_CURRENT_SOURCE_DIR}/lv_janet.c" "${CMAKE_CURRENT_SOURCE_DIR}/imu_janet.c")
+set(api_outputs "${CMAKE_SOURCE_DIR}/.janet-lsp/startup.janet" "${CMAKE_SOURCE_DIR}/docs/api.md")
 add_custom_command(
-    OUTPUT "${lsp_stubs}"
-    COMMAND ${python} "${CMAKE_SOURCE_DIR}/tools/gen-lsp-stubs.py" ${binding_srcs} "${lsp_stubs}"
-    DEPENDS ${binding_srcs} "${CMAKE_SOURCE_DIR}/tools/gen-lsp-stubs.py"
+    OUTPUT ${api_outputs}
+    COMMAND ${python} "${CMAKE_SOURCE_DIR}/tools/gen-api.py" ${binding_srcs} ${api_outputs}
+    DEPENDS ${binding_srcs} "${CMAKE_SOURCE_DIR}/tools/gen-api.py"
     VERBATIM)
-add_custom_target(janet_lsp_stubs ALL DEPENDS "${lsp_stubs}")
+add_custom_target(janet_api_docs ALL DEPENDS ${api_outputs})

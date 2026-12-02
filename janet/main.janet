@@ -3,21 +3,21 @@
 
 (def scr (lv/screen))
 (lv/clean scr)
-(lv/bg-color scr 0x101820)
+(lv/set-bg-color scr 0x101820)
 
 (def title (lv/label scr))
 (lv/set-text title "Hello from Janet")
-(lv/text-color title 0xffffff)
+(lv/set-text-color title 0xffffff)
 (lv/align title :top-mid 0 40)
 
 (var taps 0)
 (def btn (lv/button scr))
-(lv/size btn 140 60)
+(lv/set-size btn 140 60)
 (lv/center btn)
 (def btn-label (lv/label btn))
 (lv/set-text btn-label "Tap me")
 (lv/center btn-label)
 (lv/on btn :clicked
-  (fn []
+  (fn [_ _]
     (++ taps)
     (lv/set-text btn-label (string "Taps: " taps))))

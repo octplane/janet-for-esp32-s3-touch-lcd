@@ -37,8 +37,12 @@ static void imu_init(void)
     imu_ready = true;
 }
 
-static Janet vec3(float x, float y, float z)
+/* The sensor is mounted rotated relative to the screen. Screen axes, like LVGL coordinates:
+ * x toward the right edge, y toward the bottom edge, z into the screen (right-handed).
+ * From the sensor's axes: (x y z) = (sy, -sx, sz). Checked on the board with samples/gyro.janet. */
+static Janet screen_vec3(float sx, float sy, float sz)
 {
+    float x = sy, y = -sx, z = sz;
     Janet v[3] = {janet_wrap_number(x), janet_wrap_number(y), janet_wrap_number(z)};
     return janet_wrap_tuple(janet_tuple_n(v, 3));
 }
@@ -54,14 +58,14 @@ static Janet cfun_read(int32_t argc, Janet *argv)
         janet_panicf("IMU read failed: %s", esp_err_to_name(err));
     }
     JanetKV *st = janet_struct_begin(3);
-    janet_struct_put(st, janet_ckeywordv("accel"), vec3(d.accelX / 1000, d.accelY / 1000, d.accelZ / 1000));
-    janet_struct_put(st, janet_ckeywordv("gyro"), vec3(d.gyroX, d.gyroY, d.gyroZ));
+    janet_struct_put(st, janet_ckeywordv("accel"), screen_vec3(d.accelX / 1000, d.accelY / 1000, d.accelZ / 1000));
+    janet_struct_put(st, janet_ckeywordv("gyro"), screen_vec3(d.gyroX, d.gyroY, d.gyroZ));
     janet_struct_put(st, janet_ckeywordv("temp"), janet_wrap_number(d.temperature));
     return janet_wrap_struct(janet_struct_end(st));
 }
 
 static const JanetReg imu_cfuns[] = {
-    {"read", cfun_read, "(imu/read)\n\nRead the IMU: {:accel [x y z] :gyro [x y z] :temp c}. Acceleration in g (±8 g), rotation in degrees per second (±512), temperature in °C. The first call initialises the sensor."},
+    {"read", cfun_read, "(imu/read)\n\nRead the IMU: {:accel [x y z] :gyro [x y z] :temp c}. Screen axes: x toward the right edge, y toward the bottom edge, z into the screen. At rest the axis pointing up reads +1 g, so flat and screen up, :accel is about [0 0 -1]. Acceleration in g (±8), rotation in degrees per second (±512, right-hand rule), temperature in °C. The first call initialises the sensor."},
     {NULL, NULL, NULL},
 };
 
