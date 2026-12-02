@@ -114,10 +114,21 @@ dependencies:
     targets:
     - esp32s3
     version: 1.0.4
+  waveshare/qmi8658:
+    component_hash: b8cfbcc4147a4fbb8a5cc95c683c587dbdbe5a633f0cf5995dad02ac79cc665a
+    dependencies:
+    - name: idf
+      require: private
+      version: '>=5.3.2'
+    source:
+      registry_url: https://components.espressif.com/
+      type: service
+    version: 2.0.2
 direct_dependencies:
 - idf
 - lvgl/lvgl
 - waveshare/esp32_s3_touch_lcd_1_69
-manifest_hash: 5635f991d264c3b249f20c6364f17fed50601b52a684fa735830c3737378f9a4
+- waveshare/qmi8658
+manifest_hash: 63e783109990e32e0345362120dd634e1e27b4be8606be1258018658b0b988ee
 target: esp32s3
 version: 2.0.0

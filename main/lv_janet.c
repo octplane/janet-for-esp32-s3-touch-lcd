@@ -3,12 +3,13 @@
  * Rules that keep LVGL and Janet safe together:
  * - Check and convert every argument BEFORE taking the LVGL lock: janet_panic longjmps out of
  *   the function and would leave the lock held.
- * - LVGL event callbacks run in the LVGL task. They only queue (handler id, event code); the
- *   Janet task runs the handlers in lv_janet_dispatch_events(), called while the REPL waits.
+ * - LVGL event and timer callbacks run in the LVGL task. They only queue (handler id, event code);
+ *   the Janet task runs the handlers in lv_janet_dispatch_events(), called while the REPL waits.
  * - Lisp values never own LVGL objects: GC drops the wrapper, (lv/del obj) deletes the object.
  *   A delete callback clears the wrapper so a stale reference raises an error, not a crash. */
 #include <stdio.h>
 #include <string.h>
+#include <sys/stat.h>
 #include "bsp/esp-bsp.h"
 #include "driver/usb_serial_jtag.h"
 #include "esp_heap_caps.h"
@@ -27,6 +28,7 @@ typedef struct {
 
 static QueueHandle_t event_queue;
 static JanetTable *handlers; /* handler id -> Janet function */
+static JanetTable *timers;   /* handler id -> pointer to its lv_timer_t */
 static uint32_t next_handler_id = 1;
 
 /* ---- lv/obj abstract type ---- */
@@ -151,6 +153,13 @@ void lv_janet_dispatch_events(void)
         JanetFiber *fiber = NULL;
         if (janet_pcall(janet_unwrap_function(fn), 0, NULL, &out, &fiber) != JANET_SIGNAL_OK) {
             janet_stacktrace(fiber, out);
+            Janet timer = janet_table_get(timers, key);
+            if (!janet_checktype(timer, JANET_NIL)) { /* would fail again on every tick */
+                LOCKED(lv_timer_delete(janet_unwrap_pointer(timer)));
+                janet_table_remove(timers, key);
+                janet_table_remove(handlers, key);
+                printf("timer %u stopped after this error\n", (unsigned)ev.id);
+            }
         }
     }
 }
@@ -180,6 +189,44 @@ static Janet create(int32_t argc, Janet *argv, create_fn fn)
 static Janet cfun_obj(int32_t argc, Janet *argv) { return create(argc, argv, lv_obj_create); }
 static Janet cfun_label(int32_t argc, Janet *argv) { return create(argc, argv, lv_label_create); }
 static Janet cfun_button(int32_t argc, Janet *argv) { return create(argc, argv, lv_button_create); }
+static Janet cfun_image(int32_t argc, Janet *argv) { return create(argc, argv, lv_image_create); }
+
+static Janet cfun_set_src(int32_t argc, Janet *argv)
+{
+    janet_fixarity(argc, 2);
+    lv_obj_t *obj = get_obj(argv, 0);
+    const char *name = janet_getcstring(argv, 1);
+    if (!lv_obj_check_type(obj, &lv_image_class)) {
+        janet_panic("lv/set-src needs an image");
+    }
+    char src[64]; /* LVGL's stdio driver maps drive S: to /spiffs/ (CONFIG_LV_FS_STDIO_*) */
+    if (snprintf(src, sizeof src, "S:%s", name) >= (int)sizeof src) {
+        janet_panic("file name too long");
+    }
+    lv_image_header_t header;
+    lv_result_t res;
+    LOCKED(res = lv_image_decoder_get_info(src, &header));
+    if (res != LV_RESULT_OK) {
+        janet_panicf("cannot open or decode %s in /spiffs (PNG, JPEG and BMP are supported)", name);
+    }
+    LOCKED(lv_image_set_src(obj, src)); /* LVGL copies file paths */
+    return argv[0];
+}
+
+static Janet cfun_image_scale(int32_t argc, Janet *argv)
+{
+    janet_fixarity(argc, 2);
+    lv_obj_t *obj = get_obj(argv, 0);
+    double factor = janet_getnumber(argv, 1);
+    if (!lv_obj_check_type(obj, &lv_image_class)) {
+        janet_panic("lv/image-scale needs an image");
+    }
+    if (factor <= 0 || factor > 100) {
+        janet_panic("scale factor must be in ]0, 100]");
+    }
+    LOCKED(lv_image_set_scale(obj, (uint32_t)(factor * 256))); /* 256 is 1x */
+    return argv[0];
+}
 
 static Janet cfun_set_text(int32_t argc, Janet *argv)
 {
@@ -277,6 +324,44 @@ static Janet cfun_on(int32_t argc, Janet *argv)
     return argv[0];
 }
 
+static void on_timer(lv_timer_t *t)
+{
+    /* Dropped if the queue is full: the next tick runs the handler again */
+    queued_event_t ev = {(uint32_t)(uintptr_t)lv_timer_get_user_data(t), LV_EVENT_ALL};
+    xQueueSend(event_queue, &ev, 0);
+}
+
+static Janet cfun_timer(int32_t argc, Janet *argv)
+{
+    janet_fixarity(argc, 2);
+    int32_t ms = janet_getinteger(argv, 0);
+    JanetFunction *fn = janet_getfunction(argv, 1);
+    if (ms < 1) {
+        janet_panic("period must be at least 1 ms");
+    }
+    uint32_t id = next_handler_id++;
+    Janet key = janet_wrap_number(id);
+    janet_table_put(handlers, key, janet_wrap_function(fn));
+    lv_timer_t *t;
+    LOCKED(t = lv_timer_create(on_timer, ms, (void *)(uintptr_t)id));
+    janet_table_put(timers, key, janet_wrap_pointer(t));
+    return key;
+}
+
+static Janet cfun_timer_del(int32_t argc, Janet *argv)
+{
+    janet_fixarity(argc, 1);
+    Janet key = janet_wrap_number(janet_getinteger(argv, 0));
+    Janet timer = janet_table_get(timers, key);
+    if (janet_checktype(timer, JANET_NIL)) {
+        janet_panic("no such timer");
+    }
+    LOCKED(lv_timer_delete(janet_unwrap_pointer(timer)));
+    janet_table_remove(timers, key);
+    janet_table_remove(handlers, key); /* events still queued for it are ignored */
+    return janet_wrap_nil();
+}
+
 static Janet cfun_touch(int32_t argc, Janet *argv)
 {
     (void)argv;
@@ -345,6 +430,9 @@ static const JanetReg lv_cfuns[] = {
     {"obj", cfun_obj, "(lv/obj &opt parent)\n\nCreate a base object (a container)."},
     {"label", cfun_label, "(lv/label &opt parent)\n\nCreate a label."},
     {"button", cfun_button, "(lv/button &opt parent)\n\nCreate a button. Put a label in it for text."},
+    {"image", cfun_image, "(lv/image &opt parent)\n\nCreate an image. Set the file with lv/set-src."},
+    {"set-src", cfun_set_src, "(lv/set-src image file)\n\nShow file from /spiffs (the janet/ folder), e.g. \"logo.png\". PNG, JPEG and BMP are supported. Decoded images are cached."},
+    {"image-scale", cfun_image_scale, "(lv/image-scale image factor)\n\nScale an image, 1 is the original size."},
     {"set-text", cfun_set_text, "(lv/set-text label value)\n\nSet a label's text. Any value is converted with `string`."},
     {"center", cfun_center, "(lv/center obj)\n\nCenter obj in its parent."},
     {"align", cfun_align, "(lv/align obj align &opt x y)\n\nAlign obj in its parent. align is :center, :top-left, :top-mid, :top-right, :bottom-left, :bottom-mid, :bottom-right, :left-mid or :right-mid."},
@@ -355,6 +443,8 @@ static const JanetReg lv_cfuns[] = {
     {"del", cfun_del, "(lv/del obj)\n\nDelete obj and its children."},
     {"clean", cfun_clean, "(lv/clean obj)\n\nDelete the children of obj."},
     {"on", cfun_on, "(lv/on obj event f)\n\nCall (f) on event: :clicked, :pressed, :released, :long-pressed or :value-changed. Handlers run while the REPL waits for input."},
+    {"timer", cfun_timer, "(lv/timer ms f)\n\nCall (f) every ms milliseconds. Returns an id for lv/timer-del. Runs while the REPL waits for input, so with a resolution of about 20 ms. A timer whose handler raises an error is stopped."},
+    {"timer-del", cfun_timer_del, "(lv/timer-del id)\n\nStop the timer created by lv/timer."},
     {"touch", cfun_touch, "(lv/touch)\n\nLast touch point and state: [x y pressed?]."},
     {NULL, NULL, NULL},
 };
@@ -372,6 +462,8 @@ void lv_janet_register(JanetTable *env)
     event_queue = xQueueCreate(32, sizeof(queued_event_t));
     handlers = janet_table(16);
     janet_gcroot(janet_wrap_table(handlers));
+    timers = janet_table(8);
+    janet_gcroot(janet_wrap_table(timers));
     janet_cfuns_prefix(env, "lv", lv_cfuns);
     janet_cfuns_prefix(env, "esp", esp_cfuns);
 }

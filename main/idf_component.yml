@@ -4,3 +4,5 @@ dependencies:
   waveshare/esp32_s3_touch_lcd_1_69: "~1.0.4"
   # 9.2 is the version already proven on this board; the BSP allows >=8,<10
   lvgl/lvgl: "9.2.*"
+  # QMI8658 IMU driver; uses the BSP's i2c_master bus
+  waveshare/qmi8658: "~2.0.2"
