@@ -1,7 +1,6 @@
 # janet-lsp.nix
 # Language server for Janet (https://github.com/CFiggers/janet-lsp).
-# Built in its own jpm tree: it needs CFiggers' forks of `cmd` and `judge`,
-# which must not clash with the upstream ones in janet-tree.nix.
+# Built in its own jpm tree: it needs CFiggers' forks of `cmd` and `judge`.
 { pkgs, lib ? pkgs.lib, janet ? pkgs.janet, jpm ? pkgs.jpm }:
 
 let
@@ -39,7 +38,7 @@ pkgs.stdenv.mkDerivation {
     ${installPkg src.judge}
     # main.janet shells out to `git rev-parse` at build time; no git in the sandbox.
     # At startup it also walks the whole project with `os/stat`, which follows
-    # symlinks: `.devenv/profile` leads into the Nix store and the walk never
+    # symlinks: `.direnv/` links lead into the Nix store and the walk never
     # ends, so `initialize` times out. Use `os/lstat` and skip dot-directories.
     ${installPkgWith src.janet-lsp ''
       substituteInPlace src/main.janet \
@@ -49,7 +48,7 @@ pkgs.stdenv.mkDerivation {
     ''}
 
     # The binscript has no shebang, and the tree's other binaries (judge,
-    # janet-format...) would shadow the janet-tree.nix ones: expose janet-lsp only.
+    # janet-format...) are not needed: expose janet-lsp only.
     makeWrapper ${janet}/bin/janet $out/bin/janet-lsp \
       --set JANET_PATH $JANET_TREE/lib \
       --add-flags $JANET_TREE/bin/janet-lsp

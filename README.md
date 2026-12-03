@@ -26,8 +26,9 @@ The first time takes several minutes: Nix downloads ESP-IDF v5.5.2 and the Xtens
 and builds `janet-lsp`. After that, entering the folder loads everything. Without direnv, prefix
 each command with `nix develop path:. -c`.
 
-Connect the board with USB-C. It shows up as `/dev/cu.usbmodem*` on macOS. The commands below
-use `/dev/cu.usbmodem20301`; set `ESPPORT` if yours is different, or pass `-p`.
+Connect the board with USB-C. It shows up as `/dev/cu.usbmodem*` on macOS and `/dev/ttyACM*` on
+Linux. `idf.py` and `tools/repl.py` find it on their own; if more than one such port exists, set
+`ESPPORT` (or pass `-p` to `idf.py`).
 
 ## Daily workflow
 
@@ -35,7 +36,7 @@ use `/dev/cu.usbmodem20301`; set `ESPPORT` if yours is different, or pass `-p`.
 2. Build and flash the firmware together with the files in `janet/`:
 
    ```sh
-   idf.py -p /dev/cu.usbmodem20301 flash
+   idf.py flash
    ```
 
 3. Open a REPL on the running board:
@@ -52,7 +53,7 @@ use `/dev/cu.usbmodem20301`; set `ESPPORT` if yours is different, or pass `-p`.
 Only one program can use the serial port at a time. Close `tools/repl.py` or `idf.py monitor`
 before you flash.
 
-To see boot logs and crashes, use `idf.py -p /dev/cu.usbmodem20301 monitor` (`Ctrl-]` to exit).
+To see boot logs and crashes, use `idf.py monitor` (`Ctrl-]` to exit).
 
 ### Samples
 
@@ -60,7 +61,7 @@ To see boot logs and crashes, use `idf.py -p /dev/cu.usbmodem20301 monitor` (`Ct
 
 | Sample | Shows |
 |---|---|
-| `samples/button.janet` | A button with a tap counter (the default `main.janet`) |
+| `samples/button.janet` | A button with a tap counter (the default `main.janet`, without its Wi-Fi label) |
 | `samples/images.janet` | `janet/sample.png` at two sizes, one pulsing with a timer |
 | `samples/gyro.janet` | A square that moves like a level's bubble when you tilt the board, with live sensor values |
 | `samples/buzzer.janet` | Six note buttons, and a tune played from a timer |
@@ -227,6 +228,17 @@ data. Responses are limited to 1 MB.
 - `Ctrl-C` cannot interrupt code running on the board. If the board is stuck, press the power
   button or flash again.
 
+## Security
+
+- Anyone with a USB cable to the board controls it: the REPL has no password and runs any Janet
+  code, and `esptool` can read the whole flash.
+- The Wi-Fi password is saved in the flash (NVS) without encryption, so it can be read that way
+  too. Use a network whose password you can afford to expose, such as a guest network.
+- The firmware opens no network service: there is no server, and network traffic only happens
+  when Janet code calls `wifi/` or `http/`. The default `main.janet` connects to the saved
+  network at boot.
+- `https://` requests check the server's certificate; `http://` requests are not encrypted.
+
 ## Editor support
 
 `janet-lsp` is in the dev shell. Helix and other LSP editors get documentation, signatures,
@@ -309,20 +321,29 @@ idf.py build
 `sdkconfig` is generated from `sdkconfig.defaults`. Put lasting configuration changes in
 `sdkconfig.defaults`; `idf.py menuconfig` changes only the current build.
 
-### Restoring the factory firmware
+### Saving and restoring the factory firmware
 
-`backup/factory-16MB.bin` is a full image of the flash as delivered (Waveshare's ESP-Brookesia
-demo). It is not in version control.
+The board ships with Waveshare's ESP-Brookesia demo. Flashing this project replaces it. To be able
+to go back, save the whole 16 MB flash before the first flash. `backup/` is ignored by version
+control.
 
 ```sh
-uvx esptool -p /dev/cu.usbmodem20301 write-flash 0 backup/factory-16MB.bin
+mkdir -p backup
+uvx esptool read-flash 0 0x1000000 backup/factory-16MB.bin   # save, once
+uvx esptool write-flash 0 backup/factory-16MB.bin            # restore
 ```
 
 ## Troubleshooting
 
 | Problem | Fix |
 |---|---|
-| `port is busy` | Close `tools/repl.py` or `idf.py monitor`. `lsof /dev/cu.usbmodem*` shows what holds it. |
+| `port is busy` | Close `tools/repl.py` or `idf.py monitor`. `lsof /dev/cu.usbmodem*` (macOS) or `lsof /dev/ttyACM*` (Linux) shows what holds it. |
 | The board does not answer when you flash | Hold BOOT, press the power button, release BOOT, then flash again. |
 | `MissingKconfigError: LV_USE_FREETYPE` | The component manager is too old. `flake.nix` installs 2.5.2 into `.direnv/`; delete that folder and enter the shell again. |
 | The editor reports unknown `lv/` symbols | Start the editor from the project folder, and build once so the stubs exist. |
+
+## License
+
+MIT, see [LICENSE](LICENSE). `components/janet/` is Janet, also MIT
+([components/janet/LICENSE](components/janet/LICENSE)). ESP-IDF, LVGL and the Waveshare components are
+downloaded at build time under their own licenses.

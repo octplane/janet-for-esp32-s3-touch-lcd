@@ -1,11 +1,11 @@
 {
-  description = "ESP32-S3-Touch-LCD-1.69 LVGL app";
+  description = "Janet with LVGL bindings on the Waveshare ESP32-S3-Touch-LCD-1.69";
 
   inputs = {
     esp-dev.url = "github:mirrexagon/nixpkgs-esp-dev";
     nixpkgs.follows = "esp-dev/nixpkgs";
     flake-utils.url = "github:numtide/flake-utils";
-    # Janet tools, pinned like photo-tools: esp-dev's nixpkgs has jpm 1.1.0, too old for janet-lsp's spork
+    # Janet tools: esp-dev's nixpkgs has jpm 1.1.0, too old for janet-lsp's spork
     nixpkgs-janet.url = "github:cachix/devenv-nixpkgs/c2f38fe7f9e04d9aadd354d380f2bd40531d9737";
   };
 
@@ -14,7 +14,7 @@
       let
         pkgs = nixpkgs.legacyPackages.${system};
         janet-pkgs = nixpkgs-janet.legacyPackages.${system};
-        janet-lsp = janet-pkgs.callPackage ./janet-lsp.nix { }; # same as photo-tools
+        janet-lsp = janet-pkgs.callPackage ./janet-lsp.nix { };
       in {
         # ESP-IDF v5.5.2 (same as the factory firmware) with the xtensa (ESP32-S3) toolchain
         devShells.default = pkgs.mkShell {

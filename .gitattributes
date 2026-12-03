@@ -1,0 +1,5 @@
+# Generated files: collapsed in diffs and left out of GitHub's language statistics
+components/janet/janet.c linguist-generated
+components/janet/janet.h linguist-generated
+docs/api.md linguist-generated
+.janet-lsp/startup.janet linguist-generated

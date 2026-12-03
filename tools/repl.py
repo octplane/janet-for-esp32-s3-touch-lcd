@@ -6,9 +6,10 @@ Usage: tools/repl.py [--push PATH]... [file.janet ...]
 folder's name: `--push art/icons` writes /spiffs/icons/.... Paths inside janet/ keep their place
 relative to janet/, as when flashing. Then .janet files are sent as if typed, and the REPL is
 interactive. Exit with Ctrl-D.
-Port: $ESPPORT, default /dev/cu.usbmodem20301.
+Port: $ESPPORT, or the only USB serial port found (/dev/cu.usbmodem* on macOS, /dev/ttyACM* on Linux).
 """
 import argparse
+import glob
 import os
 import re
 import readline  # noqa: F401  line editing and history for input()
@@ -29,7 +30,12 @@ args.add_argument("files", nargs="*", help=".janet files to send before the REPL
 args = args.parse_args()
 
 port = serial.Serial()
-port.port = os.environ.get("ESPPORT", "/dev/cu.usbmodem20301")
+port.port = os.environ.get("ESPPORT")
+if not port.port:
+    found = sorted(glob.glob("/dev/cu.usbmodem*") + glob.glob("/dev/ttyACM*"))
+    if len(found) != 1:
+        sys.exit(f"set ESPPORT to the board's serial port; found: {', '.join(found) or 'none'}")
+    port.port = found[0]
 port.timeout = 0.1
 # RTS high with DTR low resets the ESP32-S3. The OS raises both on open, then pyserial applies DTR
 # before RTS: start with DTR high so that state never happens, and lower it after.
