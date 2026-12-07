@@ -1,0 +1,9 @@
+/Users/pierrebaillet/ghq/git.sr.ht/~octplane/esp32-s3-touch-lcd/.devenv/bootstrap/bootstrapLib.nix
+/Users/pierrebaillet/ghq/git.sr.ht/~octplane/esp32-s3-touch-lcd/.devenv/bootstrap/default.nix
+/Users/pierrebaillet/ghq/git.sr.ht/~octplane/esp32-s3-touch-lcd/.devenv/bootstrap/resolve-lock.nix
+/Users/pierrebaillet/ghq/git.sr.ht/~octplane/esp32-s3-touch-lcd/devenv.local.nix
+/Users/pierrebaillet/ghq/git.sr.ht/~octplane/esp32-s3-touch-lcd/devenv.lock
+/Users/pierrebaillet/ghq/git.sr.ht/~octplane/esp32-s3-touch-lcd/devenv.nix
+/Users/pierrebaillet/.config/nixpkgs/overlays
+/Users/pierrebaillet/.config/nixpkgs/overlays.nix
+/Users/pierrebaillet/ghq/git.sr.ht/~octplane/esp32-s3-touch-lcd/janet-lsp.nix

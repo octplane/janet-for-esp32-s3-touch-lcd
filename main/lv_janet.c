@@ -117,6 +117,14 @@ static const kw_t ALIGNS[] = {
     {NULL, 0},
 };
 
+static const kw_t FLOWS[] = {
+    {"row", LV_FLEX_FLOW_ROW},
+    {"column", LV_FLEX_FLOW_COLUMN},
+    {"row-wrap", LV_FLEX_FLOW_ROW_WRAP},
+    {"column-wrap", LV_FLEX_FLOW_COLUMN_WRAP},
+    {NULL, 0},
+};
+
 static int get_kw(const Janet *argv, int32_t n, const kw_t *table)
 {
     const uint8_t *kw = janet_getkeyword(argv, n);
@@ -173,6 +181,11 @@ void lv_janet_dispatch_events(void)
                 janet_table_remove(handlers, key);
                 printf("timer %u stopped after this error\n", (unsigned)ev.id);
             }
+            continue;
+        }
+        Janet timer = janet_table_get(timers, key); /* nil if the handler ran lv/timer-del */
+        if (!janet_checktype(timer, JANET_NIL)) {
+            LOCKED(lv_timer_resume(janet_unwrap_pointer(timer)));
         }
     }
 }
@@ -203,6 +216,162 @@ static Janet cfun_obj(int32_t argc, Janet *argv) { return create(argc, argv, lv_
 static Janet cfun_label(int32_t argc, Janet *argv) { return create(argc, argv, lv_label_create); }
 static Janet cfun_button(int32_t argc, Janet *argv) { return create(argc, argv, lv_button_create); }
 static Janet cfun_image(int32_t argc, Janet *argv) { return create(argc, argv, lv_image_create); }
+static Janet cfun_slider(int32_t argc, Janet *argv) { return create(argc, argv, lv_slider_create); }
+static Janet cfun_bar(int32_t argc, Janet *argv) { return create(argc, argv, lv_bar_create); }
+static Janet cfun_arc(int32_t argc, Janet *argv) { return create(argc, argv, lv_arc_create); }
+static Janet cfun_switch(int32_t argc, Janet *argv) { return create(argc, argv, lv_switch_create); }
+static Janet cfun_checkbox(int32_t argc, Janet *argv) { return create(argc, argv, lv_checkbox_create); }
+static Janet cfun_spinner(int32_t argc, Janet *argv) { return create(argc, argv, lv_spinner_create); }
+
+/* Sliders are bars and spinners are arcs to LVGL, so these two classes cover all value widgets. */
+static bool is_arc(lv_obj_t *obj, const char *fn)
+{
+    if (lv_obj_has_class(obj, &lv_arc_class)) {
+        return true;
+    }
+    if (!lv_obj_has_class(obj, &lv_bar_class)) {
+        janet_panicf("%s needs a slider, bar or arc", fn);
+    }
+    return false;
+}
+
+static Janet cfun_set_value(int32_t argc, Janet *argv)
+{
+    janet_fixarity(argc, 2);
+    lv_obj_t *obj = get_obj(argv, 0);
+    int32_t v = janet_getinteger(argv, 1);
+    if (is_arc(obj, "lv/set-value")) {
+        LOCKED(lv_arc_set_value(obj, v));
+    } else {
+        LOCKED(lv_bar_set_value(obj, v, LV_ANIM_OFF));
+    }
+    return argv[0];
+}
+
+static Janet cfun_value(int32_t argc, Janet *argv)
+{
+    janet_fixarity(argc, 1);
+    lv_obj_t *obj = get_obj(argv, 0);
+    int32_t v;
+    if (is_arc(obj, "lv/value")) {
+        LOCKED(v = lv_arc_get_value(obj));
+    } else {
+        LOCKED(v = lv_bar_get_value(obj));
+    }
+    return janet_wrap_integer(v);
+}
+
+static Janet cfun_set_range(int32_t argc, Janet *argv)
+{
+    janet_fixarity(argc, 3);
+    lv_obj_t *obj = get_obj(argv, 0);
+    int32_t min = janet_getinteger(argv, 1), max = janet_getinteger(argv, 2);
+    if (min >= max) {
+        janet_panic("min must be less than max");
+    }
+    if (is_arc(obj, "lv/set-range")) {
+        LOCKED(lv_arc_set_range(obj, min, max));
+    } else {
+        LOCKED(lv_bar_set_range(obj, min, max));
+    }
+    return argv[0];
+}
+
+static Janet cfun_checked(int32_t argc, Janet *argv)
+{
+    janet_fixarity(argc, 1);
+    lv_obj_t *obj = get_obj(argv, 0);
+    bool on;
+    LOCKED(on = lv_obj_has_state(obj, LV_STATE_CHECKED));
+    return janet_wrap_boolean(on);
+}
+
+static Janet cfun_set_checked(int32_t argc, Janet *argv)
+{
+    janet_fixarity(argc, 2);
+    lv_obj_t *obj = get_obj(argv, 0);
+    bool on = janet_truthy(argv[1]);
+    if (on) {
+        LOCKED(lv_obj_add_state(obj, LV_STATE_CHECKED));
+    } else {
+        LOCKED(lv_obj_remove_state(obj, LV_STATE_CHECKED));
+    }
+    return argv[0];
+}
+
+static Janet cfun_flex(int32_t argc, Janet *argv)
+{
+    janet_fixarity(argc, 2);
+    lv_obj_t *obj = get_obj(argv, 0);
+    int flow = get_kw(argv, 1, FLOWS);
+    LOCKED(lv_obj_set_flex_flow(obj, flow));
+    return argv[0];
+}
+
+static Janet cfun_set_pad(int32_t argc, Janet *argv)
+{
+    janet_fixarity(argc, 2);
+    lv_obj_t *obj = get_obj(argv, 0);
+    int32_t px = janet_getinteger(argv, 1);
+    LOCKED(lv_obj_set_style_pad_all(obj, px, 0));
+    return argv[0];
+}
+
+static Janet cfun_set_gap(int32_t argc, Janet *argv)
+{
+    janet_fixarity(argc, 2);
+    lv_obj_t *obj = get_obj(argv, 0);
+    int32_t px = janet_getinteger(argv, 1);
+    LOCKED(lv_obj_set_style_pad_gap(obj, px, 0));
+    return argv[0];
+}
+
+static Janet cfun_set_radius(int32_t argc, Janet *argv)
+{
+    janet_fixarity(argc, 2);
+    lv_obj_t *obj = get_obj(argv, 0);
+    int32_t px = janet_getinteger(argv, 1);
+    LOCKED(lv_obj_set_style_radius(obj, px, 0));
+    return argv[0];
+}
+
+static Janet cfun_set_border(int32_t argc, Janet *argv)
+{
+    janet_fixarity(argc, 3);
+    lv_obj_t *obj = get_obj(argv, 0);
+    int32_t width = janet_getinteger(argv, 1);
+    lv_color_t c = lv_color_hex((uint32_t)janet_getinteger64(argv, 2));
+    LOCKED(lv_obj_set_style_border_width(obj, width, 0); lv_obj_set_style_border_color(obj, c, 0));
+    return argv[0];
+}
+
+static Janet cfun_set_opa(int32_t argc, Janet *argv)
+{
+    janet_fixarity(argc, 2);
+    lv_obj_t *obj = get_obj(argv, 0);
+    int32_t opa = janet_getinteger(argv, 1);
+    if (opa < 0 || opa > 255) {
+        janet_panic("opacity must be in [0, 255]");
+    }
+    LOCKED(lv_obj_set_style_opa(obj, (lv_opa_t)opa, 0));
+    return argv[0];
+}
+
+static Janet cfun_hide(int32_t argc, Janet *argv)
+{
+    janet_fixarity(argc, 1);
+    lv_obj_t *obj = get_obj(argv, 0);
+    LOCKED(lv_obj_add_flag(obj, LV_OBJ_FLAG_HIDDEN));
+    return argv[0];
+}
+
+static Janet cfun_show(int32_t argc, Janet *argv)
+{
+    janet_fixarity(argc, 1);
+    lv_obj_t *obj = get_obj(argv, 0);
+    LOCKED(lv_obj_remove_flag(obj, LV_OBJ_FLAG_HIDDEN));
+    return argv[0];
+}
 
 static Janet cfun_set_src(int32_t argc, Janet *argv)
 {
@@ -254,8 +423,12 @@ static Janet cfun_set_text(int32_t argc, Janet *argv)
     janet_fixarity(argc, 2);
     lv_obj_t *obj = get_obj(argv, 0);
     const char *text = (const char *)janet_to_string(argv[1]); /* any value, like `string` */
+    if (lv_obj_check_type(obj, &lv_checkbox_class)) {
+        LOCKED(lv_checkbox_set_text(obj, text));
+        return argv[0];
+    }
     if (!lv_obj_check_type(obj, &lv_label_class)) {
-        janet_panic("lv/set-text needs a label");
+        janet_panic("lv/set-text needs a label or checkbox");
     }
     LOCKED(lv_label_set_text(obj, text));
     return argv[0];
@@ -357,9 +530,12 @@ static Janet cfun_on(int32_t argc, Janet *argv)
 
 static void on_timer(lv_timer_t *t)
 {
-    /* Dropped if the queue is full: the next tick runs the handler again */
+    /* One tick in flight per timer: a slow handler must not fill the queue and drop touch events.
+     * lv_janet_dispatch_events() resumes the timer once the handler has run. */
     queued_event_t ev = {(uint32_t)(uintptr_t)lv_timer_get_user_data(t), LV_EVENT_ALL};
-    xQueueSend(event_queue, &ev, 0);
+    if (xQueueSend(event_queue, &ev, 0) == pdTRUE) {
+        lv_timer_pause(t);
+    }
 }
 
 static Janet cfun_timer(int32_t argc, Janet *argv)
@@ -420,7 +596,7 @@ static Janet cfun_readline(int32_t argc, Janet *argv)
     for (;;) {
         lv_janet_dispatch_events(); /* touch handlers run while the REPL waits for input */
         uint8_t c;
-        if (usb_serial_jtag_read_bytes(&c, 1, pdMS_TO_TICKS(20)) <= 0 || c == '\r') {
+        if (usb_serial_jtag_read_bytes(&c, 1, pdMS_TO_TICKS(5)) <= 0 || c == '\r') {
             continue;
         }
         janet_buffer_push_u8(buf, c);
@@ -496,7 +672,26 @@ static const JanetReg lv_cfuns[] = {
     {"set-src", cfun_set_src, "(lv/set-src image file)\n\nShow file from /spiffs (the janet/ folder), e.g. \"logo.png\". PNG, JPEG and BMP are supported. Decoded images are cached."},
     {"set-scale", cfun_set_scale, "(lv/set-scale image factor)\n\nScale an image, 1 is the original size."},
     {"drop-image-cache", cfun_drop_image_cache, "(lv/drop-image-cache)\n\nForget all decoded images, so files replaced on the board are read again by the next lv/set-src. Images already on screen keep their current pixels."},
-    {"set-text", cfun_set_text, "(lv/set-text label value)\n\nSet a label's text. Any value is converted with `string`."},
+    {"slider", cfun_slider, "(lv/slider &opt parent)\n\nCreate a slider, range 0 to 100. Fires :value-changed while dragged."},
+    {"bar", cfun_bar, "(lv/bar &opt parent)\n\nCreate a progress bar, range 0 to 100."},
+    {"arc", cfun_arc, "(lv/arc &opt parent)\n\nCreate a round slider, range 0 to 100. Fires :value-changed while dragged."},
+    {"switch", cfun_switch, "(lv/switch &opt parent)\n\nCreate an on/off switch. Read it with lv/checked?. Fires :value-changed when toggled."},
+    {"checkbox", cfun_checkbox, "(lv/checkbox &opt parent)\n\nCreate a checkbox. Set its text with lv/set-text, read it with lv/checked?. Fires :value-changed when toggled."},
+    {"spinner", cfun_spinner, "(lv/spinner &opt parent)\n\nCreate a spinning busy indicator."},
+    {"set-value", cfun_set_value, "(lv/set-value obj n)\n\nSet the value of a slider, bar or arc. Does not fire :value-changed."},
+    {"value", cfun_value, "(lv/value obj)\n\nThe value of a slider, bar or arc."},
+    {"set-range", cfun_set_range, "(lv/set-range obj min max)\n\nSet the range of a slider, bar or arc."},
+    {"checked?", cfun_checked, "(lv/checked? obj)\n\nTrue if a switch, checkbox or checkable object is on."},
+    {"set-checked", cfun_set_checked, "(lv/set-checked obj on)\n\nTurn a switch or checkbox on or off. Does not fire :value-changed."},
+    {"flex", cfun_flex, "(lv/flex obj flow)\n\nLay out the children of obj one after the other. flow is :row, :column, :row-wrap or :column-wrap."},
+    {"set-pad", cfun_set_pad, "(lv/set-pad obj px)\n\nSet the space between the edge of obj and its children, in pixels."},
+    {"set-gap", cfun_set_gap, "(lv/set-gap obj px)\n\nSet the space between the children of a flex container, in pixels."},
+    {"set-radius", cfun_set_radius, "(lv/set-radius obj px)\n\nSet the corner radius in pixels."},
+    {"set-border", cfun_set_border, "(lv/set-border obj width rgb)\n\nSet the border width in pixels (0 for none) and color, rgb as 0xRRGGBB."},
+    {"set-opa", cfun_set_opa, "(lv/set-opa obj opa)\n\nSet the opacity of obj and its children, from 0 (invisible) to 255 (opaque)."},
+    {"hide", cfun_hide, "(lv/hide obj)\n\nHide obj and its children. Hidden objects take no space in a flex layout and get no touch events."},
+    {"show", cfun_show, "(lv/show obj)\n\nShow obj again after lv/hide."},
+    {"set-text", cfun_set_text, "(lv/set-text obj value)\n\nSet the text of a label or checkbox. Any value is converted with `string`."},
     {"center", cfun_center, "(lv/center obj)\n\nCenter obj in its parent."},
     {"align", cfun_align, "(lv/align obj align &opt x y)\n\nAlign obj in its parent. align is :center, :top-left, :top-mid, :top-right, :bottom-left, :bottom-mid, :bottom-right, :left-mid or :right-mid."},
     {"set-pos", cfun_set_pos, "(lv/set-pos obj x y)\n\nSet the position in pixels, relative to the parent."},
@@ -506,7 +701,7 @@ static const JanetReg lv_cfuns[] = {
     {"del", cfun_del, "(lv/del obj)\n\nDelete obj and its children."},
     {"clean", cfun_clean, "(lv/clean obj)\n\nDelete the children of obj."},
     {"on", cfun_on, "(lv/on obj event f)\n\nCall (f obj event) on event: :clicked, :pressed, :released, :long-pressed or :value-changed. Handlers run while the REPL waits for input."},
-    {"timer", cfun_timer, "(lv/timer ms f)\n\nCall (f) every ms milliseconds. Returns an id for lv/timer-del. Runs while the REPL waits for input, so with a resolution of about 20 ms. A timer whose handler raises an error is stopped."},
+    {"timer", cfun_timer, "(lv/timer ms f)\n\nCall (f) every ms milliseconds. Returns an id for lv/timer-del. Runs while the REPL waits for input, so with a resolution of about 5 ms. If the handler is slower than ms, ticks are skipped, not queued. A timer whose handler raises an error is stopped."},
     {"timer-del", cfun_timer_del, "(lv/timer-del id)\n\nStop the timer created by lv/timer."},
     {"touch", cfun_touch, "(lv/touch)\n\nLast touch point and state: [x y pressed?]."},
     {NULL, NULL, NULL},

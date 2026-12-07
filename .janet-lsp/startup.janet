@@ -41,9 +41,104 @@
   []
   nil)
 
+(defn lv/slider
+  "Create a slider, range 0 to 100. Fires :value-changed while dragged."
+  [&opt parent]
+  nil)
+
+(defn lv/bar
+  "Create a progress bar, range 0 to 100."
+  [&opt parent]
+  nil)
+
+(defn lv/arc
+  "Create a round slider, range 0 to 100. Fires :value-changed while dragged."
+  [&opt parent]
+  nil)
+
+(defn lv/switch
+  "Create an on/off switch. Read it with lv/checked?. Fires :value-changed when toggled."
+  [&opt parent]
+  nil)
+
+(defn lv/checkbox
+  "Create a checkbox. Set its text with lv/set-text, read it with lv/checked?. Fires :value-changed when toggled."
+  [&opt parent]
+  nil)
+
+(defn lv/spinner
+  "Create a spinning busy indicator."
+  [&opt parent]
+  nil)
+
+(defn lv/set-value
+  "Set the value of a slider, bar or arc. Does not fire :value-changed."
+  [obj n]
+  nil)
+
+(defn lv/value
+  "The value of a slider, bar or arc."
+  [obj]
+  nil)
+
+(defn lv/set-range
+  "Set the range of a slider, bar or arc."
+  [obj min max]
+  nil)
+
+(defn lv/checked?
+  "True if a switch, checkbox or checkable object is on."
+  [obj]
+  nil)
+
+(defn lv/set-checked
+  "Turn a switch or checkbox on or off. Does not fire :value-changed."
+  [obj on]
+  nil)
+
+(defn lv/flex
+  "Lay out the children of obj one after the other. flow is :row, :column, :row-wrap or :column-wrap."
+  [obj flow]
+  nil)
+
+(defn lv/set-pad
+  "Set the space between the edge of obj and its children, in pixels."
+  [obj px]
+  nil)
+
+(defn lv/set-gap
+  "Set the space between the children of a flex container, in pixels."
+  [obj px]
+  nil)
+
+(defn lv/set-radius
+  "Set the corner radius in pixels."
+  [obj px]
+  nil)
+
+(defn lv/set-border
+  "Set the border width in pixels (0 for none) and color, rgb as 0xRRGGBB."
+  [obj width rgb]
+  nil)
+
+(defn lv/set-opa
+  "Set the opacity of obj and its children, from 0 (invisible) to 255 (opaque)."
+  [obj opa]
+  nil)
+
+(defn lv/hide
+  "Hide obj and its children. Hidden objects take no space in a flex layout and get no touch events."
+  [obj]
+  nil)
+
+(defn lv/show
+  "Show obj again after lv/hide."
+  [obj]
+  nil)
+
 (defn lv/set-text
-  "Set a label's text. Any value is converted with `string`."
-  [label value]
+  "Set the text of a label or checkbox. Any value is converted with `string`."
+  [obj value]
   nil)
 
 (defn lv/center
@@ -92,7 +187,7 @@
   nil)
 
 (defn lv/timer
-  "Call (f) every ms milliseconds. Returns an id for lv/timer-del. Runs while the REPL waits for input, so with a resolution of about 20 ms. A timer whose handler raises an error is stopped."
+  "Call (f) every ms milliseconds. Returns an id for lv/timer-del. Runs while the REPL waits for input, so with a resolution of about 5 ms. If the handler is slower than ms, ticks are skipped, not queued. A timer whose handler raises an error is stopped."
   [ms f]
   nil)
 

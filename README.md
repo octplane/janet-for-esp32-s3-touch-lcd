@@ -66,6 +66,7 @@ To see boot logs and crashes, use `idf.py monitor` (`Ctrl-]` to exit).
 | `samples/gyro.janet` | A square that moves like a level's bubble when you tilt the board, with live sensor values |
 | `samples/buzzer.janet` | Six note buttons, and a tune played from a timer |
 | `samples/http.janet` | A button that fetches a page and shows the status, size and start of the body (needs Wi-Fi) |
+| `samples/widgets.janet` | A slider driving a bar, a checkbox that shows a spinner, a switch that dims the panel, laid out with flex |
 
 ```sh
 tools/repl.py samples/gyro.janet
@@ -172,7 +173,7 @@ To read it regularly, use a timer. Do not loop: a loop blocks the REPL and touch
 # later: (lv/timer-del t)
 ```
 
-Timers run while the REPL waits for input, with a resolution of about 20 ms. A timer whose
+Timers run while the REPL waits for input, with a resolution of about 5 ms. A timer whose
 handler raises an error is stopped, so it does not print the same error on every tick.
 
 ### Buzzer
@@ -258,6 +259,24 @@ command = "janet-lsp"
 args = ["--stdio"]
 ```
 
+### Use from another devenv project
+
+`devenv.nix` is a [devenv](https://devenv.sh) module. It gives another project `janet`, `janet-lsp` with
+the board's stubs, and `tools/repl.py` as `janet-board-repl`. It does not give the ESP-IDF toolchain.
+In the other project's `devenv.yaml`:
+
+```yaml
+inputs:
+  janet-board:
+    url: git+https://git.sr.ht/~octplane/esp32-s3-touch-lcd
+    flake: false # import devenv.nix only; do not evaluate flake.nix
+imports:
+  - janet-board
+```
+
+`janet-lsp` loads the file in `$JANET_LSP_STARTUP` (set by the module), then the project's own
+`.janet-lsp/startup.janet` if there is one.
+
 ## Adding a binding
 
 Bindings are in `main/lv_janet.c` (`lv/`, `esp/`) `main/imu_janet.c` (`imu/`), `main/buzzer_janet.c` (`buzzer/`),
@@ -300,6 +319,7 @@ task, like `on_event` and `on_timer` do.
 | `docs/api.md` | Janet API reference (generated) |
 | `tools/gen-janet.sh` | Regenerates `components/janet/janet.c` |
 | `flake.nix`, `janet-lsp.nix` | Development environment |
+| `devenv.nix` | devenv module with the Janet tools, for other projects |
 | `partitions.csv` | Same layout as the factory firmware: 6 MB app, 5 MB SPIFFS |
 
 ## Maintenance

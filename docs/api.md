@@ -4,7 +4,7 @@
 
 Functions the firmware adds to Janet. In the REPL, `(doc name)` shows the same text. Each entry names the C function that implements it and the LVGL, driver or ESP-IDF functions it calls, to find more details in their documentation.
 
-- [Display and touch (LVGL)](#display-and-touch-lvgl): [`lv/screen`](#lvscreen) [`lv/obj`](#lvobj) [`lv/label`](#lvlabel) [`lv/button`](#lvbutton) [`lv/image`](#lvimage) [`lv/set-src`](#lvset-src) [`lv/set-scale`](#lvset-scale) [`lv/drop-image-cache`](#lvdrop-image-cache) [`lv/set-text`](#lvset-text) [`lv/center`](#lvcenter) [`lv/align`](#lvalign) [`lv/set-pos`](#lvset-pos) [`lv/set-size`](#lvset-size) [`lv/set-bg-color`](#lvset-bg-color) [`lv/set-text-color`](#lvset-text-color) [`lv/del`](#lvdel) [`lv/clean`](#lvclean) [`lv/on`](#lvon) [`lv/timer`](#lvtimer) [`lv/timer-del`](#lvtimer-del) [`lv/touch`](#lvtouch)
+- [Display and touch (LVGL)](#display-and-touch-lvgl): [`lv/screen`](#lvscreen) [`lv/obj`](#lvobj) [`lv/label`](#lvlabel) [`lv/button`](#lvbutton) [`lv/image`](#lvimage) [`lv/set-src`](#lvset-src) [`lv/set-scale`](#lvset-scale) [`lv/drop-image-cache`](#lvdrop-image-cache) [`lv/slider`](#lvslider) [`lv/bar`](#lvbar) [`lv/arc`](#lvarc) [`lv/switch`](#lvswitch) [`lv/checkbox`](#lvcheckbox) [`lv/spinner`](#lvspinner) [`lv/set-value`](#lvset-value) [`lv/value`](#lvvalue) [`lv/set-range`](#lvset-range) [`lv/checked?`](#lvchecked) [`lv/set-checked`](#lvset-checked) [`lv/flex`](#lvflex) [`lv/set-pad`](#lvset-pad) [`lv/set-gap`](#lvset-gap) [`lv/set-radius`](#lvset-radius) [`lv/set-border`](#lvset-border) [`lv/set-opa`](#lvset-opa) [`lv/hide`](#lvhide) [`lv/show`](#lvshow) [`lv/set-text`](#lvset-text) [`lv/center`](#lvcenter) [`lv/align`](#lvalign) [`lv/set-pos`](#lvset-pos) [`lv/set-size`](#lvset-size) [`lv/set-bg-color`](#lvset-bg-color) [`lv/set-text-color`](#lvset-text-color) [`lv/del`](#lvdel) [`lv/clean`](#lvclean) [`lv/on`](#lvon) [`lv/timer`](#lvtimer) [`lv/timer-del`](#lvtimer-del) [`lv/touch`](#lvtouch)
 - [Board](#board): [`esp/readline`](#espreadline) [`esp/ls`](#espls) [`esp/rm`](#esprm) [`esp/heap`](#espheap) [`esp/millis`](#espmillis) [`esp/sleep`](#espsleep)
 - [Motion sensor](#motion-sensor): [`imu/read`](#imuread)
 - [Buzzer](#buzzer): [`buzzer/tone`](#buzzertone) [`buzzer/off`](#buzzeroff)
@@ -95,15 +95,205 @@ Forget all decoded images, so files replaced on the board are read again by the 
 
 C: `cfun_drop_image_cache` · calls: `lv_image_cache_drop`, `lv_image_header_cache_drop`
 
+### lv/slider
+
+```janet
+(lv/slider &opt parent)
+```
+
+Create a slider, range 0 to 100. Fires :value-changed while dragged.
+
+C: `cfun_slider` · calls: `lv_slider_create`, `lv_screen_active`
+
+### lv/bar
+
+```janet
+(lv/bar &opt parent)
+```
+
+Create a progress bar, range 0 to 100.
+
+C: `cfun_bar` · calls: `lv_bar_create`, `lv_screen_active`
+
+### lv/arc
+
+```janet
+(lv/arc &opt parent)
+```
+
+Create a round slider, range 0 to 100. Fires :value-changed while dragged.
+
+C: `cfun_arc` · calls: `lv_arc_create`, `lv_screen_active`
+
+### lv/switch
+
+```janet
+(lv/switch &opt parent)
+```
+
+Create an on/off switch. Read it with lv/checked?. Fires :value-changed when toggled.
+
+C: `cfun_switch` · calls: `lv_switch_create`, `lv_screen_active`
+
+### lv/checkbox
+
+```janet
+(lv/checkbox &opt parent)
+```
+
+Create a checkbox. Set its text with lv/set-text, read it with lv/checked?. Fires :value-changed when toggled.
+
+C: `cfun_checkbox` · calls: `lv_checkbox_create`, `lv_screen_active`
+
+### lv/spinner
+
+```janet
+(lv/spinner &opt parent)
+```
+
+Create a spinning busy indicator.
+
+C: `cfun_spinner` · calls: `lv_spinner_create`, `lv_screen_active`
+
+### lv/set-value
+
+```janet
+(lv/set-value obj n)
+```
+
+Set the value of a slider, bar or arc. Does not fire :value-changed.
+
+C: `cfun_set_value` · calls: `lv_arc_set_value`, `lv_bar_set_value`, `lv_obj_has_class`
+
+### lv/value
+
+```janet
+(lv/value obj)
+```
+
+The value of a slider, bar or arc.
+
+C: `cfun_value` · calls: `lv_arc_get_value`, `lv_bar_get_value`, `lv_obj_has_class`
+
+### lv/set-range
+
+```janet
+(lv/set-range obj min max)
+```
+
+Set the range of a slider, bar or arc.
+
+C: `cfun_set_range` · calls: `lv_arc_set_range`, `lv_bar_set_range`, `lv_obj_has_class`
+
+### lv/checked?
+
+```janet
+(lv/checked? obj)
+```
+
+True if a switch, checkbox or checkable object is on.
+
+C: `cfun_checked` · calls: `lv_obj_has_state`
+
+### lv/set-checked
+
+```janet
+(lv/set-checked obj on)
+```
+
+Turn a switch or checkbox on or off. Does not fire :value-changed.
+
+C: `cfun_set_checked` · calls: `lv_obj_add_state`, `lv_obj_remove_state`
+
+### lv/flex
+
+```janet
+(lv/flex obj flow)
+```
+
+Lay out the children of obj one after the other. flow is :row, :column, :row-wrap or :column-wrap.
+
+C: `cfun_flex` · calls: `lv_obj_set_flex_flow`
+
+### lv/set-pad
+
+```janet
+(lv/set-pad obj px)
+```
+
+Set the space between the edge of obj and its children, in pixels.
+
+C: `cfun_set_pad` · calls: `lv_obj_set_style_pad_all`
+
+### lv/set-gap
+
+```janet
+(lv/set-gap obj px)
+```
+
+Set the space between the children of a flex container, in pixels.
+
+C: `cfun_set_gap` · calls: `lv_obj_set_style_pad_gap`
+
+### lv/set-radius
+
+```janet
+(lv/set-radius obj px)
+```
+
+Set the corner radius in pixels.
+
+C: `cfun_set_radius` · calls: `lv_obj_set_style_radius`
+
+### lv/set-border
+
+```janet
+(lv/set-border obj width rgb)
+```
+
+Set the border width in pixels (0 for none) and color, rgb as 0xRRGGBB.
+
+C: `cfun_set_border` · calls: `lv_color_hex`, `lv_obj_set_style_border_width`, `lv_obj_set_style_border_color`
+
+### lv/set-opa
+
+```janet
+(lv/set-opa obj opa)
+```
+
+Set the opacity of obj and its children, from 0 (invisible) to 255 (opaque).
+
+C: `cfun_set_opa` · calls: `lv_obj_set_style_opa`
+
+### lv/hide
+
+```janet
+(lv/hide obj)
+```
+
+Hide obj and its children. Hidden objects take no space in a flex layout and get no touch events.
+
+C: `cfun_hide` · calls: `lv_obj_add_flag`
+
+### lv/show
+
+```janet
+(lv/show obj)
+```
+
+Show obj again after lv/hide.
+
+C: `cfun_show` · calls: `lv_obj_remove_flag`
+
 ### lv/set-text
 
 ```janet
-(lv/set-text label value)
+(lv/set-text obj value)
 ```
 
-Set a label's text. Any value is converted with `string`.
+Set the text of a label or checkbox. Any value is converted with `string`.
 
-C: `cfun_set_text` · calls: `lv_label_set_text`
+C: `cfun_set_text` · calls: `lv_checkbox_set_text`, `lv_label_set_text`
 
 ### lv/center
 
@@ -201,7 +391,7 @@ C: `cfun_on` · calls: `lv_obj_add_event_cb`
 (lv/timer ms f)
 ```
 
-Call (f) every ms milliseconds. Returns an id for lv/timer-del. Runs while the REPL waits for input, so with a resolution of about 20 ms. A timer whose handler raises an error is stopped.
+Call (f) every ms milliseconds. Returns an id for lv/timer-del. Runs while the REPL waits for input, so with a resolution of about 5 ms. If the handler is slower than ms, ticks are skipped, not queued. A timer whose handler raises an error is stopped.
 
 C: `cfun_timer` · calls: `lv_timer_create`
 

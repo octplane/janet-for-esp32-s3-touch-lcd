@@ -40,8 +40,11 @@ pkgs.stdenv.mkDerivation {
     # At startup it also walks the whole project with `os/stat`, which follows
     # symlinks: `.direnv/` links lead into the Nix store and the walk never
     # ends, so `initialize` times out. Use `os/lstat` and skip dot-directories.
+    # It reads stubs only from ./.janet-lsp/startup.janet: also load $JANET_LSP_STARTUP,
+    # so projects that import devenv.nix get the board's stubs.
     ${installPkgWith src.janet-lsp ''
       substituteInPlace src/main.janet \
+        --replace-fail '(when (os/stat "./.janet-lsp/startup.janet")' '(when-let [f (os/getenv "JANET_LSP_STARTUP")] (merge-into root-env (dofile f :env (curenv)))) (when (os/stat "./.janet-lsp/startup.janet")' \
         --replace-fail '"git" "rev-parse" "--short" "HEAD"' '"echo" "${builtins.substring 0 7 src.janet-lsp.rev}"' \
         --replace-fail '(case (os/stat path :mode)' '(case (os/lstat path :mode)' \
         --replace-fail '(not= (path/basename path) "jpm_tree")' '(not (or (= (path/basename path) "jpm_tree") (string/has-prefix? "." (path/basename path))))' &&
